@@ -10,6 +10,8 @@ import { auth, db } from '../config';
 import { useTheme, BRAND } from './theme';
 import { useLang, Lang } from './i18n';
 import { fetchUsersByIds } from './profileHelpers';
+import { CloseFriendsModal } from './CloseFriendsModal';
+import { NotificationSettingsModal } from './NotificationSettingsModal';
 
 export function ProfileSettingsModal({
   visible, onClose, onOpenEdit, onOpenRequests,
@@ -34,6 +36,8 @@ export function ProfileSettingsModal({
   const [blockedUsers, setBlockedUsers] = useState<any[]>([]);
   const [mutedUsers, setMutedUsers] = useState<any[]>([]);
   const [hiddenCreators, setHiddenCreators] = useState<any[]>([]);
+  const [cfOpen, setCfOpen] = useState(false);
+  const [notifSetOpen, setNotifSetOpen] = useState(false);
   const [subView, setSubView] = useState<'main' | 'blocked' | 'muted' | 'hiddenCreators' | 'hiddenWords' | 'report'>('main');
   const [bugText, setBugText] = useState('');
 
@@ -43,7 +47,7 @@ export function ProfileSettingsModal({
     getDoc(doc(db, 'users', uid)).then(async (snap) => {
       if (!snap.exists()) return;
       const d = snap.data();
-      setUserData(d);
+      setUserData({ id: snap.id, ...d });
       setIsPrivate(!!d.isPrivate);
       setShowOnline(d.showOnline !== false);
       setNotifLikes(d.notifLikes !== false);
@@ -252,6 +256,13 @@ export function ProfileSettingsModal({
             <Text style={[styles.sec, { color: c.muted }]}>WHO CAN SEE YOUR CONTENT</Text>
             <View style={[styles.row, { borderBottomColor: c.border }]}><Text style={{ color: c.text }}>{t.privateAcc}</Text><Switch value={isPrivate} onValueChange={(v) => { setIsPrivate(v); updatePref({ isPrivate: v }); }} trackColor={{ true: BRAND }} /></View>
             {isPrivate && onOpenRequests && <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => { onClose(); onOpenRequests(); }}><Text style={{ color: c.text }}>Follow Requests ({userData?.followRequests?.length || 0})</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>}
+            <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => setCfOpen(true)}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                <Ionicons name="star" size={16} color="#10B981" />
+                <Text style={{ color: c.text, fontWeight: '600' }}>Close Friends ({userData?.closeFriends?.length || 0})</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={18} color={c.muted} />
+            </TouchableOpacity>
             <View style={[styles.row, { borderBottomColor: c.border }]}><Text style={{ color: c.text }}>{t.activity}</Text><Switch value={showOnline} onValueChange={(v) => { setShowOnline(v); updatePref({ showOnline: v, isOnline: v }); }} trackColor={{ true: BRAND }} /></View>
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => setSubView('blocked')}><Text style={{ color: c.text }}>Blocked Accounts ({blockedUsers.length})</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>
 
@@ -265,6 +276,10 @@ export function ProfileSettingsModal({
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => setSubView('hiddenWords')}><Text style={{ color: c.text }}>Hidden Words</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>
 
             <Text style={[styles.sec, { color: c.muted }]}>WHAT YOU SEE & NOTIFICATIONS</Text>
+            <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => setNotifSetOpen(true)}>
+              <Text style={{ color: c.text, fontWeight: '600' }}>Activity & Notification Settings</Text>
+              <Ionicons name="chevron-forward" size={18} color={c.muted} />
+            </TouchableOpacity>
             <View style={[styles.row, { borderBottomColor: c.border }]}><Text style={{ color: c.text }}>{t.darkMode}</Text><Switch value={isDark} onValueChange={() => { toggleTheme(); updatePref({ darkMode: !isDark }); }} trackColor={{ true: BRAND }} /></View>
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => { const n = cycle<Lang>(['English', 'Hindi', 'Hinglish'], lang); setLang(n); updatePref({ language: n }); }}>
               <Text style={{ color: c.text }}>Language</Text><Text style={{ color: BRAND, fontWeight: '700' }}>{lang}</Text>
@@ -286,6 +301,14 @@ export function ProfileSettingsModal({
           </ScrollView>
         )}
       </View>
+      <CloseFriendsModal
+        visible={cfOpen}
+        myUid={uid}
+        me={userData}
+        onSaved={(ids) => setUserData((p: any) => ({ ...p, closeFriends: ids }))}
+        onClose={() => setCfOpen(false)}
+      />
+      <NotificationSettingsModal visible={notifSetOpen} uid={uid} onClose={() => setNotifSetOpen(false)} />
     </Modal>
   );
 }
@@ -300,4 +323,4 @@ const styles = StyleSheet.create({
   input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
   btn: { paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
 });
-    
+              
