@@ -7,7 +7,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { db } from '../config';
-import { useTheme, BRAND } from './theme';
+import { useTheme } from './theme';
+import { FlevoraActionSheet, SheetActionItem } from './FlevoraActionSheet';
 
 const REPORT_REASONS = [
   'Spam',
@@ -23,7 +24,6 @@ function StoryVideo({ uri }: { uri: string }) {
   return <VideoView player={player} style={StyleSheet.absoluteFill} nativeControls={false} contentFit="contain" />;
 }
 
-// Read-only Story / Highlight Viewer for Visitors (No edit/delete controls)
 export function VisitorStoryModal({
   visible, title, stories, onClose,
 }: {
@@ -70,7 +70,6 @@ export function VisitorStoryModal({
   );
 }
 
-// Report Account Modal with Categories & Validation
 export function ReportAccountModal({
   visible, targetUser, myUid, onClose,
 }: {
@@ -109,7 +108,8 @@ export function ReportAccountModal({
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.sheetBg}>
-        <View style={[styles.sheetCard, { backgroundColor: c.background }]}>
+        <View style={[styles.sheetCard, { backgroundColor: c.card }]}>
+          <View style={styles.handle} />
           <View style={[styles.sheetHead, { borderBottomColor: c.border }]}>
             <Text style={{ color: c.text, fontWeight: '800', fontSize: 16 }}>Report @{targetUser?.username}</Text>
             <TouchableOpacity onPress={onClose}><Ionicons name="close" size={24} color={c.text} /></TouchableOpacity>
@@ -118,7 +118,7 @@ export function ReportAccountModal({
             {REPORT_REASONS.map((r) => (
               <TouchableOpacity key={r} onPress={() => setReason(r)} style={[styles.reasonRow, { borderBottomColor: c.border }]}>
                 <Text style={{ color: c.text, fontSize: 14, fontWeight: reason === r ? '700' : '400' }}>{r}</Text>
-                <Ionicons name={reason === r ? 'radio-button-on' : 'radio-button-off'} size={20} color={reason === r ? BRAND : c.muted} />
+                <Ionicons name={reason === r ? 'radio-button-on' : 'radio-button-off'} size={20} color={reason === r ? c.accentText : c.muted} />
               </TouchableOpacity>
             ))}
             <TextInput
@@ -131,7 +131,7 @@ export function ReportAccountModal({
               maxLength={400}
             />
           </ScrollView>
-          <TouchableOpacity onPress={submit} disabled={sending} style={[styles.submitBtn, { backgroundColor: '#EF4444' }]}>
+          <TouchableOpacity onPress={submit} disabled={sending} style={[styles.submitBtn, { backgroundColor: c.danger }]}>
             {sending ? <ActivityIndicator color="#fff" /> : <Text style={{ color: '#fff', fontWeight: '800' }}>Submit Report</Text>}
           </TouchableOpacity>
         </View>
@@ -140,7 +140,6 @@ export function ReportAccountModal({
   );
 }
 
-// Visitor More Options Sheet (No Owner Controls)
 export function VisitorMoreModal({
   visible, profile, isFollowing, isRequested, isBlocked, isMuted, isRestricted,
   onClose, onShare, onCopyLink, onBlock, onMute, onRestrict, onUnfollow, onCancelReq, onReport, onAbout,
@@ -151,45 +150,35 @@ export function VisitorMoreModal({
   onBlock: () => void; onMute: () => void; onRestrict: () => void;
   onUnfollow: () => void; onCancelReq: () => void; onReport: () => void; onAbout: () => void;
 }) {
-  const { c } = useTheme();
-  if (!visible || !profile) return null;
+  if (!profile) return null;
 
-  const items: { label: string; color?: string; action: () => void }[] = [
-    { label: 'Share Profile', action: onShare },
-    { label: 'Copy Profile Link', action: onCopyLink },
-    { label: 'About This Account', action: onAbout },
-    { label: isMuted ? 'Unmute Account' : 'Mute Account', action: onMute },
-    { label: isRestricted ? 'Unrestrict Account' : 'Restrict Account', action: onRestrict },
+  const items: SheetActionItem[] = [
+    { key: 'share', label: 'Share Profile', icon: 'share-social-outline', onPress: onShare },
+    { key: 'copy', label: 'Copy Profile Link', icon: 'link-outline', onPress: onCopyLink },
+    { key: 'about', label: 'About This Account', icon: 'information-circle-outline', onPress: onAbout },
+    { key: 'mute', label: isMuted ? 'Unmute Account' : 'Mute Account', icon: 'volume-mute-outline', onPress: onMute },
+    { key: 'restrict', label: isRestricted ? 'Unrestrict Account' : 'Restrict Account', icon: 'shield-outline', onPress: onRestrict },
   ];
-  if (isFollowing) items.push({ label: 'Unfollow', color: '#EF4444', action: onUnfollow });
-  if (isRequested) items.push({ label: 'Cancel Follow Request', color: '#F59E0B', action: onCancelReq });
-  items.push({ label: isBlocked ? 'Unblock Account' : 'Block Account', color: '#EF4444', action: onBlock });
-  items.push({ label: 'Report Account', color: '#EF4444', action: onReport });
+  if (isFollowing) items.push({ key: 'unfollow', label: 'Unfollow', icon: 'person-remove-outline', destructive: true, dividerBefore: true, onPress: onUnfollow });
+  if (isRequested) items.push({ key: 'cancel_req', label: 'Cancel Follow Request', icon: 'close-circle-outline', destructive: true, onPress: onCancelReq });
+  items.push({ key: 'block', label: isBlocked ? 'Unblock Account' : 'Block Account', icon: 'ban-outline', destructive: true, dividerBefore: !isFollowing, onPress: onBlock });
+  items.push({ key: 'report', label: 'Report Account', icon: 'flag-outline', destructive: true, onPress: onReport });
 
   return (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <TouchableOpacity style={styles.sheetBg} activeOpacity={1} onPress={onClose}>
-        <View style={[styles.sheetCard, { backgroundColor: c.background }]}>
-          {items.map((it) => (
-            <TouchableOpacity key={it.label} style={[styles.optRow, { borderBottomColor: c.border }]} onPress={() => { onClose(); it.action(); }}>
-              <Text style={{ color: it.color || c.text, fontWeight: '600', fontSize: 15 }}>{it.label}</Text>
-            </TouchableOpacity>
-          ))}
-          <TouchableOpacity style={styles.optRow} onPress={onClose}>
-            <Text style={{ color: c.muted, fontWeight: '700', fontSize: 15 }}>Cancel</Text>
-          </TouchableOpacity>
-        </View>
-      </TouchableOpacity>
-    </Modal>
+    <FlevoraActionSheet
+      visible={visible}
+      title={`@${profile.username}`}
+      subtitle={profile.fullName || undefined}
+      thumbUrl={profile.avatar || profile.photoUrl}
+      items={items}
+      onClose={onClose}
+    />
   );
 }
 
 export function showProfileLinkDialog(uid: string, username: string) {
   const link = `flevora://user/${uid}`;
-  Alert.alert('Profile Link', `@${username}\n${link}`, [
-    { text: 'Share / Copy', onPress: () => Share.share({ message: link, title: `@${username} on Flevora` }).catch(() => {}) },
-    { text: 'Close', style: 'cancel' },
-  ]);
+  Share.share({ message: `Check out @${username} on Flevora: ${link}`, title: `@${username} on Flevora` }).catch(() => {});
 }
 
 const styles = StyleSheet.create({
@@ -200,11 +189,11 @@ const styles = StyleSheet.create({
   storyHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   storyTitle: { color: '#fff', fontWeight: '800', fontSize: 15 },
   tapZones: { ...StyleSheet.absoluteFillObject, flexDirection: 'row', zIndex: 10 },
-  sheetBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
-  sheetCard: { borderTopLeftRadius: 18, borderTopRightRadius: 18, paddingBottom: 24, overflow: 'hidden' },
+  sheetBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.48)', justifyContent: 'flex-end' },
+  sheetCard: { borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingTop: 10, paddingBottom: 24, overflow: 'hidden' },
+  handle: { width: 40, height: 4, borderRadius: 2, backgroundColor: '#9CA3AF55', alignSelf: 'center', marginBottom: 8 },
   sheetHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 14, borderBottomWidth: 0.5 },
   reasonRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 13, borderBottomWidth: 0.5 },
   detailsIn: { margin: 14, borderWidth: 1, borderRadius: 10, padding: 10, minHeight: 70, fontSize: 14 },
-  submitBtn: { marginHorizontal: 14, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
-  optRow: { paddingVertical: 14, paddingHorizontal: 18, borderBottomWidth: 0.5, alignItems: 'center' },
+  submitBtn: { marginHorizontal: 14, paddingVertical: 12, borderRadius: 12, alignItems: 'center' },
 });
