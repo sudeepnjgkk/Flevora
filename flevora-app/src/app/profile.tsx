@@ -14,13 +14,15 @@ import { fetchPostsByIds, fetchTaggedPostsPage, fetchUserPostsPage } from '../co
 import { fetchUserRepostsPage } from '../constants/repostSystem';
 import { EditProfileModal, FollowListModal, HighlightModal, ProfessionalModal, shareProfileLink } from '../constants/ProfileSubModals';
 import { ProfileSettingsModal } from '../constants/ProfileSettingsModal';
+import { ProfileCustomizationModal } from '../constants/ProfileCustomizationModal';
+import { buildCustomizedGridList, getProfileAppearance, ProfileLinkItem } from '../constants/profileCustomizationSystem';
 import { SavedLibraryView } from '../constants/SaveModals';
 import { NoteModal, NoteDetailModal, canSeeNote } from '../constants/NoteModal';
 import { BroadcastRoomModal } from '../constants/BroadcastRoomModal';
 import { BroadcastChannelsHub } from '../constants/BroadcastChannelsHub';
 import UploadScreen from './upload';
 
-const W = (Dimensions.get('window').width - 4) / 3;
+const SCREEN_W = Dimensions.get('window').width;
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -44,6 +46,7 @@ export default function ProfileScreen() {
   const [refreshing, setRefreshing] = useState(false);
 
   const [editOpen, setEditOpen] = useState(false);
+  const [customOpen, setCustomOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [proOpen, setProOpen] = useState(false);
@@ -108,9 +111,15 @@ export default function ProfileScreen() {
     ]);
   };
 
-  const displayList =
-    tab === 'posts' ? myPosts.filter((p) => p.mediaType !== 'video') :
-    tab === 'reels' ? myPosts.filter((p) => p.mediaType === 'video') :
+  const appearance = getProfileAppearance(user);
+  const accent = appearance.accentColor || BRAND;
+  const cols = appearance.gridColumns || 3;
+  const cellW = (SCREEN_W - 4) / cols;
+  const textFont = appearance.textStyle === 'mono' ? 'monospace' : appearance.textStyle === 'editorial' ? 'serif' : undefined;
+
+  const baseGrid =
+    tab === 'posts' ? buildCustomizedGridList(myPosts.filter((p) => p.mediaType !== 'video'), user) :
+    tab === 'reels' ? buildCustomizedGridList(myPosts.filter((p) => p.mediaType === 'video'), user) :
     tab === 'reposts' ? repostPosts :
     tab === 'saved' ? savedPosts : taggedPosts;
 
@@ -122,7 +131,10 @@ export default function ProfileScreen() {
     followMode === 'friends' ? friendIds :
     (user?.followRequests || []);
 
-  const highlights: any[] = Array.isArray(user?.highlights) ? user.highlights : [];
+  const highlights: any[] = user?.showHighlights !== false && Array.isArray(user?.highlights) ? user.highlights : [];
+  const visibleLinks: ProfileLinkItem[] = user?.showLinks !== false && Array.isArray(user?.links)
+    ? user.links.filter((l: ProfileLinkItem) => l.visible)
+    : [];
   const activeNote = canSeeNote(myNote, uid, uid, user, user) ? myNote : null;
   const isPro = user?.isProfessional || user?.accountType === 'creator' || user?.accountType === 'business';
     return (
@@ -133,21 +145,27 @@ export default function ProfileScreen() {
           <Text style={[styles.username, { color: c.text }]}>@{user?.username || 'profile'}</Text>
           {(user?.isVerified || user?.verified) && <Ionicons name="checkmark-circle" size={16} color="#3B82F6" />}
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 15 }}>
+          <TouchableOpacity onPress={() => setCustomOpen(true)}><Ionicons name="color-palette-outline" size={23} color={accent} /></TouchableOpacity>
           <TouchableOpacity onPress={() => setCreateOpen(true)}><Ionicons name="add-circle-outline" size={26} color={c.text} /></TouchableOpacity>
           <TouchableOpacity onPress={() => setSettingsOpen(true)}><Ionicons name="menu-outline" size={28} color={c.text} /></TouchableOpacity>
         </View>
       </View>
 
       <FlatList
-        data={displayList}
-        numColumns={3}
+        key={`grid_${cols}`}
+        data={baseGrid}
+        numColumns={cols}
         keyExtractor={(item) => item.id}
         onEndReached={loadMorePosts}
         onEndReachedThreshold={0.4}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadData(); }} tintColor={BRAND} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadData(); }} tintColor={accent} />}
         ListHeaderComponent={
           <View style={{ paddingHorizontal: 14 }}>
+            {user?.showCover !== false && !!user?.coverUrl && (
+              <Image source={{ uri: user.coverUrl }} style={styles.coverBanner} resizeMode="cover" />
+            )}
+
             <View style={styles.infoRow}>
               <View style={{ alignItems: 'center' }}>
                 <TouchableOpacity onPress={() => (activeNote ? setNoteDetailOpen(true) : setNoteOpen(true))} style={[styles.noteChip, { backgroundColor: c.card, borderColor: c.border }]}>
@@ -156,8 +174,8 @@ export default function ProfileScreen() {
                   </Text>
                 </TouchableOpacity>
                 <TouchableOpacity onPress={() => setEditOpen(true)}>
-                  {user?.avatar ? <Image source={{ uri: user.avatar }} style={styles.avatar} /> : (
-                    <View style={[styles.avatar, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}>
+                  {user?.avatar ? <Image source={{ uri: user.avatar }} style={[styles.avatar, { borderWidth: 2, borderColor: accent }]} /> : (
+                    <View style={[styles.avatar, { backgroundColor: accent, justifyContent: 'center', alignItems: 'center' }]}>
                       <Text style={{ color: BRAND_TEXT, fontSize: 26, fontWeight: '700' }}>{(user?.username || 'U')[0].toUpperCase()}</Text>
                     </View>
                   )}
@@ -172,20 +190,33 @@ export default function ProfileScreen() {
             </View>
 
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={[styles.fullName, { color: c.text }]}>{user?.fullName || ''}</Text>
-              {!!user?.pronouns && <Text style={{ color: c.muted, fontSize: 12 }}>{user.pronouns}</Text>}
+              <Text style={[styles.fullName, { color: c.text, fontFamily: textFont }]}>{user?.fullName || ''}</Text>
+              {user?.showPronouns !== false && !!user?.pronouns && <Text style={{ color: c.muted, fontSize: 12 }}>{user.pronouns}</Text>}
             </View>
             {!!user?.category && user?.showCategoryOnProfile !== false && (
-              <Text style={{ color: BRAND, fontSize: 12, fontWeight: '600' }}>{user.category}</Text>
+              <Text style={{ color: accent, fontSize: 12, fontWeight: '600' }}>{user.category}</Text>
             )}
-            {!!user?.bio && <Text style={{ color: c.text, marginTop: 2 }}>{user.bio}</Text>}
-            {!!user?.website && (
-              <TouchableOpacity onPress={() => Linking.openURL(user.website.startsWith('http') ? user.website : `https://${user.website}`)}>
-                <Text style={{ color: BRAND, marginTop: 2 }}>{user.website}</Text>
+            {user?.showBio !== false && !!user?.bio && (
+              <Text style={{ color: c.text, marginTop: 2, fontFamily: textFont }}>{user.bio}</Text>
+            )}
+            {user?.showLocation !== false && !!user?.location && (
+              <Text style={{ color: c.muted, fontSize: 12, marginTop: 2 }}>📍 {user.location}</Text>
+            )}
+            {visibleLinks.length > 0 ? visibleLinks.map((lnk) => (
+              <TouchableOpacity key={lnk.id} onPress={() => Linking.openURL(lnk.url)}>
+                <Text style={{ color: accent, marginTop: 3, fontWeight: '600', fontSize: 13 }}>🔗 {lnk.title}</Text>
               </TouchableOpacity>
+            )) : user?.showLinks !== false && !!user?.website ? (
+              <TouchableOpacity onPress={() => Linking.openURL(user.website.startsWith('http') ? user.website : `https://${user.website}`)}>
+                <Text style={{ color: accent, marginTop: 2 }}>{user.website}</Text>
+              </TouchableOpacity>
+            ) : null}
+            {!!user?.showContact && (!!user?.contactEmail || !!user?.contactPhone) && (
+              <Text style={{ color: c.muted, fontSize: 12, marginTop: 3 }}>
+                Contact: {user.contactEmail || user.contactPhone}
+              </Text>
             )}
 
-            {/* Professional Dashboard Banner */}
             <TouchableOpacity
               onPress={() => setProOpen(true)}
               style={[styles.proBanner, { backgroundColor: c.card, borderColor: c.border }]}
@@ -198,15 +229,15 @@ export default function ProfileScreen() {
                   {isPro ? 'View analytics, insights, drafts & creator tools' : 'Unlock Creator/Business analytics & insights'}
                 </Text>
               </View>
-              <Ionicons name="bar-chart" size={18} color={BRAND} />
+              <Ionicons name="bar-chart" size={18} color={accent} />
             </TouchableOpacity>
 
             <View style={styles.btnRow}>
-              <TouchableOpacity style={[styles.actBtn, { backgroundColor: c.input }]} onPress={() => setEditOpen(true)}>
-                <Text style={{ color: c.text, fontWeight: '700', fontSize: 13 }}>Edit Profile</Text>
+              <TouchableOpacity style={[styles.actBtn, { backgroundColor: c.input }]} onPress={() => setCustomOpen(true)}>
+                <Text style={{ color: c.text, fontWeight: '700', fontSize: 13 }}>Customize</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[styles.actBtn, { backgroundColor: c.input }]} onPress={() => shareProfileLink(uid, user?.username || 'user')}>
-                <Text style={{ color: c.text, fontWeight: '700', fontSize: 13 }}>Share Profile</Text>
+                <Text style={{ color: c.text, fontWeight: '700', fontSize: 13 }}>Share</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[styles.actBtn, { backgroundColor: c.input }]} onPress={() => setProOpen(true)}>
                 <Text style={{ color: c.text, fontWeight: '700', fontSize: 13 }}>Dashboard</Text>
@@ -216,12 +247,12 @@ export default function ProfileScreen() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 }}>
               <TouchableOpacity onPress={() => (myChannels[0] ? setActiveCh(myChannels[0]) : setHubOpen(true))} style={[styles.colBar, { flex: 1, marginVertical: 0, backgroundColor: c.input }]}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Ionicons name="megaphone-outline" size={17} color={BRAND} />
+                  <Ionicons name="megaphone-outline" size={17} color={accent} />
                   <Text style={{ color: c.text, fontWeight: '700', fontSize: 13 }} numberOfLines={1}>
                     {myChannels[0] ? `${myChannels[0].name} (${myChannels.length})` : 'Broadcast Channels'}
                   </Text>
                 </View>
-                <Text style={{ color: BRAND, fontWeight: '800', fontSize: 12 }}>{myChannels[0] ? 'Open' : 'Create'}</Text>
+                <Text style={{ color: accent, fontWeight: '800', fontSize: 12 }}>{myChannels[0] ? 'Open' : 'Create'}</Text>
               </TouchableOpacity>
               {myChannels.length > 0 && (
                 <TouchableOpacity onPress={() => setHubOpen(true)} style={{ backgroundColor: c.input, padding: 10, borderRadius: 10 }}>
@@ -230,18 +261,20 @@ export default function ProfileScreen() {
               )}
             </View>
 
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingVertical: 10 }}>
-              <TouchableOpacity onPress={() => setHlModal({ open: true, item: null })} style={{ alignItems: 'center', width: 62 }}>
-                <View style={[styles.hlCircle, { borderColor: c.border }]}><Ionicons name="add" size={24} color={c.text} /></View>
-                <Text style={{ color: c.text, fontSize: 11, marginTop: 4 }} numberOfLines={1}>New</Text>
-              </TouchableOpacity>
-              {highlights.map((h) => (
-                <TouchableOpacity key={h.id} onPress={() => setHlModal({ open: true, item: h })} style={{ alignItems: 'center', width: 62 }}>
-                  <Image source={{ uri: h.cover }} style={[styles.hlCircle, { borderColor: BRAND }]} />
-                  <Text style={{ color: c.text, fontSize: 11, marginTop: 4 }} numberOfLines={1}>{h.title}</Text>
+            {user?.showHighlights !== false && (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingVertical: 10 }}>
+                <TouchableOpacity onPress={() => setHlModal({ open: true, item: null })} style={{ alignItems: 'center', width: 62 }}>
+                  <View style={[styles.hlCircle, { borderColor: c.border }]}><Ionicons name="add" size={24} color={c.text} /></View>
+                  <Text style={{ color: c.text, fontSize: 11, marginTop: 4 }} numberOfLines={1}>New</Text>
                 </TouchableOpacity>
-              ))}
-            </ScrollView>
+                {highlights.map((h) => (
+                  <TouchableOpacity key={h.id} onPress={() => setHlModal({ open: true, item: h })} style={{ alignItems: 'center', width: 62 }}>
+                    <Image source={{ uri: h.cover }} style={[styles.hlCircle, { borderColor: accent }]} />
+                    <Text style={{ color: c.text, fontSize: 11, marginTop: 4 }} numberOfLines={1}>{h.title}</Text>
+                  </TouchableOpacity>
+                ))}
+              </ScrollView>
+            )}
 
             <View style={[styles.tabs, { borderBottomColor: c.border }]}>
               {([
@@ -250,11 +283,13 @@ export default function ProfileScreen() {
                 { k: 'reposts', icon: 'repeat-outline' },
                 { k: 'saved', icon: 'bookmark-outline' },
                 { k: 'tagged', icon: 'person-outline' },
-              ] as const).map((t) => (
-                <TouchableOpacity key={t.k} onPress={() => setTab(t.k)} style={[styles.tabBtn, tab === t.k && { borderBottomColor: c.text, borderBottomWidth: 2 }]}>
-                  <Ionicons name={t.icon} size={22} color={tab === t.k ? c.text : c.muted} />
-                </TouchableOpacity>
-              ))}
+              ] as const)
+                .filter((t) => t.k === 'saved' || appearance.visibleTabs.includes(t.k))
+                .map((t) => (
+                  <TouchableOpacity key={t.k} onPress={() => setTab(t.k)} style={[styles.tabBtn, tab === t.k && { borderBottomColor: accent, borderBottomWidth: 2 }]}>
+                    <Ionicons name={t.icon} size={22} color={tab === t.k ? c.text : c.muted} />
+                  </TouchableOpacity>
+                ))}
             </View>
 
             {tab === 'saved' && (
@@ -266,21 +301,23 @@ export default function ProfileScreen() {
             )}
           </View>
         }
-        ListEmptyComponent={loading ? <ActivityIndicator style={{ marginTop: 30 }} color={BRAND} /> : <Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>Nothing here yet.</Text>}
+        ListEmptyComponent={loading ? <ActivityIndicator style={{ marginTop: 30 }} color={accent} /> : <Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>Nothing here yet.</Text>}
         renderItem={({ item }) => (
           <TouchableOpacity onPress={() => setSelectedPost(item)} onLongPress={() => item.uid === uid && deletePost(item.id)} style={{ margin: 0.6 }}>
-            <Image source={{ uri: getThumbUrl(item) }} style={styles.gridImg} />
+            <Image source={{ uri: getThumbUrl(item) }} style={{ width: cellW, height: cellW }} />
+            {item._isPinned && <Ionicons name="pin" size={15} color={accent} style={{ position: 'absolute', top: 6, left: 6 }} />}
             {item.mediaType === 'video' && <Ionicons name="play" size={16} color="#fff" style={styles.badge} />}
             {Array.isArray(item.media) && item.media.length > 1 && <Ionicons name="copy" size={14} color="#fff" style={styles.badge} />}
           </TouchableOpacity>
         )}
       />
 
-      <EditProfileModal visible={editOpen} user={user} uid={uid} onClose={() => setEditOpen(false)} />
+      <EditProfileModal visible={editOpen} user={user} uid={uid} onClose={() => setEditOpen(false)} onOpenCustomize={() => setCustomOpen(true)} />
+      <ProfileCustomizationModal visible={customOpen} uid={uid} user={user} posts={myPosts} onClose={() => setCustomOpen(false)} onOpenHighlights={() => setHlModal({ open: true, item: null })} />
       <FollowListModal mode={followMode} ids={followListIds} ownerUid={uid} me={user} myUid={uid} onClose={() => setFollowMode(null)} />
       <HighlightModal visible={hlModal.open} uid={uid} user={user} activeHighlight={hlModal.item} onClose={() => setHlModal({ open: false, item: null })} />
       <ProfessionalModal visible={proOpen} uid={uid} user={user} posts={myPosts} onClose={() => setProOpen(false)} />
-      <ProfileSettingsModal visible={settingsOpen} onClose={() => setSettingsOpen(false)} onOpenEdit={() => setEditOpen(true)} onOpenRequests={() => setFollowMode('requests')} onOpenPro={() => setProOpen(true)} />
+      <ProfileSettingsModal visible={settingsOpen} onClose={() => setSettingsOpen(false)} onOpenEdit={() => setEditOpen(true)} onOpenRequests={() => setFollowMode('requests')} onOpenPro={() => setProOpen(true)} onOpenCustomize={() => setCustomOpen(true)} />
       <ExplorePostModal post={selectedPost} author={user} me={user} onClose={() => setSelectedPost(null)} onPressTag={(t) => router.navigate({ pathname: '/explore', params: { q: t } } as any)} onPressPlace={(p) => router.navigate({ pathname: '/explore', params: { q: p } } as any)} />
       <NoteModal visible={noteOpen} me={user} users={[]} activeNote={activeNote} onClose={() => setNoteOpen(false)} />
       <NoteDetailModal visible={noteDetailOpen} note={activeNote} owner={user} me={user} myUid={uid} onEditOwn={() => setNoteOpen(true)} onClose={() => setNoteDetailOpen(false)} />
@@ -312,6 +349,7 @@ const styles = StyleSheet.create({
   container: { flex: 1, paddingTop: 46 },
   topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 14, paddingBottom: 10 },
   username: { fontSize: 19, fontWeight: '800' },
+  coverBanner: { width: '100%', height: 116, borderRadius: 14, marginBottom: 10 },
   infoRow: { flexDirection: 'row', alignItems: 'center', gap: 18, marginBottom: 10 },
   noteChip: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3, marginBottom: -8, zIndex: 5, maxWidth: 92 },
   avatar: { width: 82, height: 82, borderRadius: 41 },
@@ -326,7 +364,6 @@ const styles = StyleSheet.create({
   tabs: { flexDirection: 'row', borderBottomWidth: 1, marginTop: 4 },
   tabBtn: { flex: 1, alignItems: 'center', paddingVertical: 10 },
   colBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 11, borderRadius: 10, marginVertical: 8 },
-  gridImg: { width: W, height: W },
   badge: { position: 'absolute', top: 6, right: 6 },
 });
-                                                                                                                    
+                                                               
