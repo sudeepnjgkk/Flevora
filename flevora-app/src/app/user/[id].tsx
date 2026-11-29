@@ -122,7 +122,8 @@ export default function UserProfileScreen() {
       fetchUserRepostsPage(id, null, 18).then((r) => setRepostPosts(r.items)).catch(() => {});
     }
   }, [canView, tab, profile?.username, id]);
-    const handleFollowPress = async () => {
+
+  const handleFollowPress = async () => {
     if (!myUid) return Alert.alert('Sign In Required', 'Please sign in to follow users.');
     if (followBusy || !profile || blocked) return;
     if (isFollowing) {
@@ -195,8 +196,7 @@ export default function UserProfileScreen() {
   const isRestricted = Array.isArray(me?.restrictedUsers) && me.restrictedUsers.includes(id);
   const activeVisitorNote = canSeeNote(visitorNote, myUid, id, me, profile) ? visitorNote : null;
   const modalIds = followMode === 'friends' ? visitorFriendIds : followMode === 'followers' ? (profile.followers || []) : (profile.following || []);
-
-  return (
+    return (
     <View style={[styles.container, { backgroundColor: c.background }]}>
       <View style={styles.topBar}>
         <TouchableOpacity onPress={() => router.back()}><Ionicons name="arrow-back" size={24} color={c.text} /></TouchableOpacity>
@@ -255,7 +255,9 @@ export default function UserProfileScreen() {
               <Text style={{ color: c.text, fontWeight: '700', fontSize: 14 }}>{profile.fullName || ''}</Text>
               {!!profile.pronouns && !blocked && <Text style={{ color: c.muted, fontSize: 12 }}>{profile.pronouns}</Text>}
             </View>
-            {!!profile.category && !blocked && <Text style={{ color: BRAND, fontSize: 12, fontWeight: '600' }}>{profile.category}</Text>}
+            {!!profile.category && profile.showCategoryOnProfile !== false && !blocked && (
+              <Text style={{ color: BRAND, fontSize: 12, fontWeight: '600' }}>{profile.category}</Text>
+            )}
             {!!profile.bio && !blocked && <Text style={{ color: c.text, marginTop: 2 }}>{profile.bio}</Text>}
             {!!profile.website && !blocked && <TouchableOpacity onPress={() => Linking.openURL(profile.website.startsWith('http') ? profile.website : `https://${profile.website}`)}><Text style={{ color: BRAND, marginTop: 2 }}>{profile.website}</Text></TouchableOpacity>}
 
@@ -361,4 +363,4 @@ const styles = StyleSheet.create({
   gridImg: { width: W, height: W },
   badge: { position: 'absolute', top: 6, right: 6 },
 });
-                                            
+                    
