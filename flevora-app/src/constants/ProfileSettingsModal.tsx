@@ -12,6 +12,7 @@ import { useLang, Lang } from './i18n';
 import { fetchUsersByIds } from './profileHelpers';
 import { CloseFriendsModal } from './CloseFriendsModal';
 import { NotificationSettingsModal } from './NotificationSettingsModal';
+import { unregisterDevicePushToken } from './push';
 
 export function ProfileSettingsModal({
   visible, onClose, onOpenEdit, onOpenRequests,
@@ -99,6 +100,7 @@ export function ProfileSettingsModal({
         style: 'destructive',
         onPress: async () => {
           onClose();
+          await unregisterDevicePushToken(uid);
           await updatePref({ isOnline: false });
           await signOut(auth);
         },
@@ -113,6 +115,7 @@ export function ProfileSettingsModal({
         text: 'Deactivate',
         style: 'destructive',
         onPress: async () => {
+          await unregisterDevicePushToken(uid);
           await updatePref({ status: 'deactivated', isOnline: false });
           onClose();
           await signOut(auth);
@@ -130,6 +133,7 @@ export function ProfileSettingsModal({
         onPress: async () => {
           try {
             if (!uid || !auth.currentUser) return;
+            await unregisterDevicePushToken(uid);
             const [pSnap, sSnap] = await Promise.all([
               getDocs(query(collection(db, 'posts'), where('uid', '==', uid))),
               getDocs(query(collection(db, 'stories'), where('uid', '==', uid))),
@@ -277,7 +281,7 @@ export function ProfileSettingsModal({
 
             <Text style={[styles.sec, { color: c.muted }]}>WHAT YOU SEE & NOTIFICATIONS</Text>
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => setNotifSetOpen(true)}>
-              <Text style={{ color: c.text, fontWeight: '600' }}>Activity & Notification Settings</Text>
+              <Text style={{ color: c.text, fontWeight: '600' }}>Activity & Push Settings</Text>
               <Ionicons name="chevron-forward" size={18} color={c.muted} />
             </TouchableOpacity>
             <View style={[styles.row, { borderBottomColor: c.border }]}><Text style={{ color: c.text }}>{t.darkMode}</Text><Switch value={isDark} onValueChange={() => { toggleTheme(); updatePref({ darkMode: !isDark }); }} trackColor={{ true: BRAND }} /></View>
@@ -323,4 +327,4 @@ const styles = StyleSheet.create({
   input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
   btn: { paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
 });
-              
+    
