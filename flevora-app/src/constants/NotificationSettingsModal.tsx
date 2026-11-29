@@ -11,8 +11,8 @@ import { getPushPermissionState, openDeviceNotificationSettings, syncDevicePushT
 type PrefKeys =
   | 'notifLikes' | 'notifComments' | 'notifReplies' | 'notifFollows'
   | 'notifFollowRequests' | 'notifMentions' | 'notifStories' | 'notifReels'
-  | 'notifDm' | 'notifCollab' | 'notifPush' | 'pauseAllPush'
-  | 'quietHoursEnabled' | 'hidePushPreviews';
+  | 'notifDm' | 'notifCollab' | 'notifLive' | 'notifLiveSchedule'
+  | 'notifPush' | 'pauseAllPush' | 'quietHoursEnabled' | 'hidePushPreviews';
 
 export function NotificationSettingsModal({
   visible, uid, onClose,
@@ -33,6 +33,8 @@ export function NotificationSettingsModal({
     notifReels: true,
     notifDm: true,
     notifCollab: true,
+    notifLive: true,
+    notifLiveSchedule: true,
     notifPush: true,
     pauseAllPush: false,
     quietHoursEnabled: false,
@@ -67,6 +69,8 @@ export function NotificationSettingsModal({
           notifReels: d.notifReels !== false,
           notifDm: d.notifDm !== false,
           notifCollab: d.notifCollab !== false,
+          notifLive: d.notifLive !== false,
+          notifLiveSchedule: d.notifLiveSchedule !== false,
           notifPush: d.notifPush !== false,
           pauseAllPush: Boolean(d.pauseAllPush),
           quietHoursEnabled: Boolean(d.quietHoursEnabled),
@@ -88,6 +92,8 @@ export function NotificationSettingsModal({
     { key: 'quietHoursEnabled', label: 'Quiet Hours (11 PM – 7 AM)', sub: 'Suppress push alerts overnight' },
     { key: 'hidePushPreviews', label: 'Privacy-Safe Previews', sub: 'Hide private message text on lock screen' },
     { key: 'notifPush', label: 'Device Push Enabled', sub: 'Allow push queuing for this account' },
+    { key: 'notifLive', label: 'Live Video Alerts', sub: 'When creators you follow go Live or invite you' },
+    { key: 'notifLiveSchedule', label: 'Scheduled Live Reminders', sub: 'Reminders for upcoming scheduled Lives' },
     { key: 'notifDm', label: 'Direct & Group Messages', sub: 'New DMs and message requests' },
     { key: 'notifLikes', label: 'Likes', sub: 'Likes on your posts and Reels' },
     { key: 'notifComments', label: 'Comments', sub: 'New comments on your content' },
