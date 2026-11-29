@@ -1,14 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View, Text, Modal, TouchableOpacity, ScrollView, TextInput, Image,
-  StyleSheet, ActivityIndicator, Alert, Switch, FlatList,
+  StyleSheet, ActivityIndicator, Alert, Switch,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '../config';
 import { useTheme, BRAND, BRAND_TEXT } from './theme';
-import { useLang } from './i18n';
 import { getThumbUrl } from './searchHelpers';
 import { fetchUserStories } from './profileHelpers';
 import { loadPostDrafts, deletePostDraft } from './postCreationSystem';
@@ -33,7 +32,6 @@ export function ProfessionalDashboardModal({
   visible: boolean; uid: string; user: any; posts: any[]; onClose: () => void;
 }) {
   const { c } = useTheme();
-  const { t } = useLang();
   const router = useRouter();
 
   const [tab, setTab] = useState<TabKey>('overview');
@@ -49,7 +47,6 @@ export function ProfessionalDashboardModal({
   const [contentFilter, setContentFilter] = useState<ContentFilter>('all');
   const [sortBy, setSortBy] = useState<SortKey>('recent');
 
-  // Account conversion wizard
   const [wizardOpen, setWizardOpen] = useState(false);
   const [acctType, setAcctType] = useState<AccountType>('creator');
   const [acctCategory, setAcctCategory] = useState<string>('Digital Creator');
@@ -57,7 +54,6 @@ export function ProfessionalDashboardModal({
   const [showCatOnProfile, setShowCatOnProfile] = useState(true);
   const [savingAcct, setSavingAcct] = useState(false);
 
-  // Content insight & branded disclosure modals
   const [selectedItem, setSelectedItem] = useState<any | null>(null);
   const [reelInsightItem, setReelInsightItem] = useState<any | null>(null);
   const [reelEditItem, setReelEditItem] = useState<any | null>(null);
@@ -68,7 +64,6 @@ export function ProfessionalDashboardModal({
   const [brandedPartner, setBrandedPartner] = useState('');
   const [savingBranded, setSavingBranded] = useState(false);
 
-  // Schedule slot modal
   const [schedModalOpen, setSchedModalOpen] = useState(false);
   const [schedTitle, setSchedTitle] = useState('');
   const [schedType, setSchedType] = useState<'post' | 'reel' | 'story'>('post');
@@ -238,16 +233,13 @@ export function ProfessionalDashboardModal({
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={[styles.container, { backgroundColor: c.bg }]}>
-        {/* Header */}
+      <View style={[styles.container, { backgroundColor: c.background }]}>
         <View style={[styles.header, { borderBottomColor: c.border }]}>
           <TouchableOpacity onPress={onClose} style={styles.iconBtn}>
             <Ionicons name="close" size={24} color={c.text} />
           </TouchableOpacity>
           <View style={{ flex: 1, marginLeft: 8 }}>
-            <Text style={[styles.headerTitle, { color: c.text }]}>
-              {t('professionalDashboard') || 'Professional Dashboard'}
-            </Text>
+            <Text style={[styles.headerTitle, { color: c.text }]}>Professional Dashboard</Text>
             <Text style={{ color: c.muted, fontSize: 11 }}>
               {currentAcctLabel} {user?.category ? `• ${user.category}` : ''}
             </Text>
@@ -259,7 +251,6 @@ export function ProfessionalDashboardModal({
           </TouchableOpacity>
         </View>
 
-        {/* Top Tabs */}
         <View style={[styles.tabBar, { borderBottomColor: c.border }]}>
           {(['overview', 'insights', 'audience', 'tools'] as TabKey[]).map((k) => {
             const active = tab === k;
@@ -283,10 +274,8 @@ export function ProfessionalDashboardModal({
           </View>
         ) : (
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
-            {/* OVERVIEW TAB */}
             {tab === 'overview' && (
               <View>
-                {/* Account Mode Banner */}
                 <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
                   <View style={styles.rowBetween}>
                     <View style={{ flex: 1 }}>
@@ -305,7 +294,6 @@ export function ProfessionalDashboardModal({
                   </View>
                 </View>
 
-                {/* Date Range Selector */}
                 <View style={styles.rangeRow}>
                   {DATE_RANGES.map((r) => {
                     const active = range === r.key;
@@ -323,7 +311,6 @@ export function ProfessionalDashboardModal({
                   })}
                 </View>
 
-                {/* 4 KPI Cards */}
                 <View style={styles.kpiGrid}>
                   <View style={[styles.kpiCard, { backgroundColor: c.card, borderColor: c.border }]}>
                     <Text style={[styles.kpiVal, { color: c.text }]}>{analytics.totalViews}</Text>
@@ -343,7 +330,6 @@ export function ProfessionalDashboardModal({
                   </View>
                 </View>
 
-                {/* Engagement Summary */}
                 <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
                   <View style={styles.rowBetween}>
                     <Text style={{ color: c.muted, fontSize: 12 }}>Engagement Rate (Interactions / Views)</Text>
@@ -357,7 +343,6 @@ export function ProfessionalDashboardModal({
                   </View>
                 </View>
 
-                {/* Native Activity Bar Chart */}
                 <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
                   <Text style={[styles.cardTitle, { color: c.text }]}>Activity Trend ({range})</Text>
                   <Text style={{ color: c.muted, fontSize: 11, marginBottom: 12 }}>
@@ -382,7 +367,6 @@ export function ProfessionalDashboardModal({
                   </View>
                 </View>
 
-                {/* Profile Setup Checklist */}
                 <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
                   <View style={styles.rowBetween}>
                     <Text style={[styles.cardTitle, { color: c.text }]}>Creator Setup Checklist</Text>
@@ -403,10 +387,8 @@ export function ProfessionalDashboardModal({
                 </View>
               </View>
             )}
-            {/* INSIGHTS TAB */}
-            {tab === 'insights' && (
+                        {tab === 'insights' && (
               <View>
-                {/* Filter & Sort Controls */}
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
                   {(['all', 'post', 'reel', 'branded'] as ContentFilter[]).map((f) => (
                     <TouchableOpacity
@@ -430,7 +412,7 @@ export function ProfessionalDashboardModal({
                         onPress={() => setSortBy(s)}
                         style={[styles.sortPill, { backgroundColor: sortBy === s ? c.text : c.input }]}
                       >
-                        <Text style={{ color: sortBy === s ? c.bg : c.muted, fontSize: 11, fontWeight: '700', textTransform: 'capitalize' }}>
+                        <Text style={{ color: sortBy === s ? c.background : c.muted, fontSize: 11, fontWeight: '700', textTransform: 'capitalize' }}>
                           {s}
                         </Text>
                       </TouchableOpacity>
@@ -438,7 +420,6 @@ export function ProfessionalDashboardModal({
                   </View>
                 </View>
 
-                {/* Stories Insights Summary */}
                 <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
                   <View style={styles.rowBetween}>
                     <Text style={[styles.cardTitle, { color: c.text }]}>Active Stories Insights</Text>
@@ -452,7 +433,6 @@ export function ProfessionalDashboardModal({
                   </Text>
                 </View>
 
-                {/* Content Performance List */}
                 {filteredContent.length === 0 ? (
                   <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border, alignItems: 'center', paddingVertical: 28 }]}>
                     <Ionicons name="bar-chart-outline" size={32} color={c.muted} />
@@ -502,7 +482,6 @@ export function ProfessionalDashboardModal({
               </View>
             )}
 
-            {/* AUDIENCE TAB */}
             {tab === 'audience' && (
               <View>
                 <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
@@ -546,7 +525,6 @@ export function ProfessionalDashboardModal({
                   )}
                 </View>
 
-                {/* Honest Spark Plan Disclosure */}
                 <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                     <Ionicons name="information-circle-outline" size={20} color={BRAND} />
@@ -558,10 +536,8 @@ export function ProfessionalDashboardModal({
                 </View>
               </View>
             )}
-                        {/* TOOLS TAB */}
-            {tab === 'tools' && (
+                        {tab === 'tools' && (
               <View>
-                {/* Drafts Manager */}
                 <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
                   <View style={styles.rowBetween}>
                     <Text style={[styles.cardTitle, { color: c.text }]}>Saved Drafts</Text>
@@ -612,7 +588,6 @@ export function ProfessionalDashboardModal({
                   )}
                 </View>
 
-                {/* Scheduling Readiness */}
                 <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
                   <View style={styles.rowBetween}>
                     <Text style={[styles.cardTitle, { color: c.text }]}>Content Planner / Schedule</Text>
@@ -641,7 +616,6 @@ export function ProfessionalDashboardModal({
                   )}
                 </View>
 
-                {/* Collaborations & Archive */}
                 <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
                   <View style={styles.rowBetween}>
                     <Text style={[styles.cardTitle, { color: c.text }]}>Collaborations & Archive</Text>
@@ -654,7 +628,6 @@ export function ProfessionalDashboardModal({
                   </Text>
                 </View>
 
-                {/* Monetization Readiness */}
                 <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
                   <View style={styles.rowBetween}>
                     <Text style={[styles.cardTitle, { color: c.text }]}>Monetization Readiness</Text>
@@ -680,7 +653,6 @@ export function ProfessionalDashboardModal({
                   ))}
                 </View>
 
-                {/* Creator Education & Account Status */}
                 <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
                   <Text style={[styles.cardTitle, { color: c.text }]}>Account Status & Creator Tips</Text>
                   <Text style={{ color: '#22c55e', fontSize: 12, fontWeight: '700', marginTop: 6 }}>
@@ -706,9 +678,8 @@ export function ProfessionalDashboardModal({
           </ScrollView>
         )}
 
-        {/* Account Conversion Wizard Modal */}
         <Modal visible={wizardOpen} animationType="slide" onRequestClose={() => setWizardOpen(false)}>
-          <View style={[styles.container, { backgroundColor: c.bg }]}>
+          <View style={[styles.container, { backgroundColor: c.background }]}>
             <View style={[styles.header, { borderBottomColor: c.border }]}>
               <TouchableOpacity onPress={() => setWizardOpen(false)} style={styles.iconBtn}>
                 <Ionicons name="close" size={24} color={c.text} />
@@ -780,7 +751,6 @@ export function ProfessionalDashboardModal({
           </View>
         </Modal>
 
-        {/* Individual Content Insights Modal */}
         <Modal visible={!!selectedItem} transparent animationType="fade" onRequestClose={() => setSelectedItem(null)}>
           <View style={styles.overlay}>
             <View style={[styles.sheet, { backgroundColor: c.card, borderColor: c.border }]}>
@@ -846,7 +816,6 @@ export function ProfessionalDashboardModal({
           </View>
         </Modal>
 
-        {/* Branded Content Disclosure Modal */}
         <Modal visible={!!brandedItem} transparent animationType="fade" onRequestClose={() => setBrandedItem(null)}>
           <View style={styles.overlay}>
             <View style={[styles.sheet, { backgroundColor: c.card, borderColor: c.border }]}>
@@ -876,7 +845,6 @@ export function ProfessionalDashboardModal({
           </View>
         </Modal>
 
-        {/* Add Schedule Slot Modal */}
         <Modal visible={schedModalOpen} transparent animationType="fade" onRequestClose={() => setSchedModalOpen(false)}>
           <View style={styles.overlay}>
             <View style={[styles.sheet, { backgroundColor: c.card, borderColor: c.border }]}>
