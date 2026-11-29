@@ -9,7 +9,7 @@ import {
   collection, doc, onSnapshot, query, where, getDocs, updateDoc, arrayUnion, arrayRemove, QueryDocumentSnapshot, DocumentData,
 } from 'firebase/firestore';
 import { auth, db } from '../../config';
-import { useTheme, BRAND, BRAND_TEXT } from '../../constants/theme';
+import { useTheme, BRAND, BRAND_TEXT, getReadableAccent } from '../../constants/theme';
 import { ExplorePostModal } from '../../constants/ExplorePostModal';
 import { getThumbUrl, isBlockedBetween, toggleFollowUser } from '../../constants/searchHelpers';
 import { fetchTaggedPostsPage, fetchUserPostsPage, fetchUserStories } from '../../constants/profileHelpers';
@@ -27,7 +27,7 @@ const SCREEN_W = Dimensions.get('window').width;
 export default function UserProfileScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { c } = useTheme();
+  const { c, isDark } = useTheme();
   const myUid = auth.currentUser?.uid || '';
 
   const [profile, setProfile] = useState<any>(null);
@@ -174,7 +174,7 @@ export default function UserProfileScreen() {
       <View style={[styles.center, { backgroundColor: c.background }]}>
         <Ionicons name="person-remove-outline" size={44} color={c.muted} />
         <Text style={{ color: c.text, fontWeight: '700', marginTop: 10 }}>User Unavailable</Text>
-        <TouchableOpacity onPress={() => router.back()} style={{ marginTop: 14 }}><Text style={{ color: BRAND, fontWeight: '700' }}>Go Back</Text></TouchableOpacity>
+        <TouchableOpacity onPress={() => router.back()} style={{ marginTop: 14 }}><Text style={{ color: c.accentText, fontWeight: '700' }}>Go Back</Text></TouchableOpacity>
       </View>
     );
   }
@@ -182,14 +182,15 @@ export default function UserProfileScreen() {
     return (
       <View style={[styles.center, { backgroundColor: c.background }]}>
         <Text style={{ color: c.muted }}>{errorMsg}</Text>
-        <TouchableOpacity onPress={() => router.back()} style={{ marginTop: 12 }}><Text style={{ color: BRAND, fontWeight: '700' }}>Go Back</Text></TouchableOpacity>
+        <TouchableOpacity onPress={() => router.back()} style={{ marginTop: 12 }}><Text style={{ color: c.accentText, fontWeight: '700' }}>Go Back</Text></TouchableOpacity>
       </View>
     );
   }
-  if (!profile) return <View style={[styles.center, { backgroundColor: c.background }]}><ActivityIndicator size="large" color={BRAND} /></View>;
+  if (!profile) return <View style={[styles.center, { backgroundColor: c.background }]}><ActivityIndicator size="large" color={c.accentText} /></View>;
 
   const appearance = getProfileAppearance(profile);
   const accent = appearance.accentColor || BRAND;
+  const accentText = getReadableAccent(accent, isDark);
   const cols = appearance.gridColumns || 3;
   const cellW = (SCREEN_W - 4) / cols;
   const textFont = appearance.textStyle === 'mono' ? 'monospace' : appearance.textStyle === 'editorial' ? 'serif' : undefined;
@@ -219,7 +220,7 @@ export default function UserProfileScreen() {
           {(profile.isVerified || profile.verified) && <Ionicons name="checkmark-circle" size={16} color="#3B82F6" />}
           {mutualFriend && (
             <View style={[styles.friendPill, { backgroundColor: `${accent}28` }]}>
-              <Text style={{ color: accent, fontSize: 10, fontWeight: '800' }}>Friend</Text>
+              <Text style={{ color: accentText, fontSize: 10, fontWeight: '800' }}>Friend</Text>
             </View>
           )}
         </View>
@@ -231,7 +232,7 @@ export default function UserProfileScreen() {
         data={displayList}
         numColumns={cols}
         keyExtractor={(item) => item.id}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadContent(); }} tintColor={accent} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadContent(); }} tintColor={accentText} />}
         onEndReached={() => {
           if (canView && hasMore && cursor && (tab === 'posts' || tab === 'reels')) {
             fetchUserPostsPage(id, cursor, 18).then((p) => { setPosts((prev) => [...prev, ...p.items]); setCursor(p.lastDoc); setHasMore(p.hasMore); });
@@ -263,9 +264,9 @@ export default function UserProfileScreen() {
               </View>
               <View style={styles.statsRow}>
                 <View style={styles.stat}><Text style={[styles.statNum, { color: c.text }]}>{canView ? posts.length : '—'}</Text><Text style={{ color: c.muted, fontSize: 11 }}>Posts</Text></View>
-                <TouchableOpacity style={styles.stat} disabled={!canView} onPress={() => setFollowMode('followers')}><Text style={[styles.statNum, { color: c.text }]}>{profile.followers?.length || 0}</Text><Text style={{ color: c.muted, fontSize: 11 }}>Followers</Text></TouchableOpacity>
-                <TouchableOpacity style={styles.stat} disabled={!canView} onPress={() => setFollowMode('following')}><Text style={[styles.statNum, { color: c.text }]}>{profile.following?.length || 0}</Text><Text style={{ color: c.muted, fontSize: 11 }}>Following</Text></TouchableOpacity>
-                <TouchableOpacity style={styles.stat} disabled={!canView} onPress={() => setFollowMode('friends')}><Text style={[styles.statNum, { color: accent }]}>{canView ? visitorFriendIds.length : '—'}</Text><Text style={{ color: c.muted, fontSize: 11 }}>Friends</Text></TouchableOpacity>
+                <TouchableOpacity style={styles.stat} hitSlop={8} disabled={!canView} onPress={() => setFollowMode('followers')}><Text style={[styles.statNum, { color: c.text }]}>{profile.followers?.length || 0}</Text><Text style={{ color: c.muted, fontSize: 11 }}>Followers</Text></TouchableOpacity>
+                <TouchableOpacity style={styles.stat} hitSlop={8} disabled={!canView} onPress={() => setFollowMode('following')}><Text style={[styles.statNum, { color: c.text }]}>{profile.following?.length || 0}</Text><Text style={{ color: c.muted, fontSize: 11 }}>Following</Text></TouchableOpacity>
+                <TouchableOpacity style={styles.stat} hitSlop={8} disabled={!canView} onPress={() => setFollowMode('friends')}><Text style={[styles.statNum, { color: accentText }]}>{canView ? visitorFriendIds.length : '—'}</Text><Text style={{ color: c.muted, fontSize: 11 }}>Friends</Text></TouchableOpacity>
               </View>
             </View>
 
@@ -274,7 +275,7 @@ export default function UserProfileScreen() {
               {profile.showPronouns !== false && !!profile.pronouns && !blocked && <Text style={{ color: c.muted, fontSize: 12 }}>{profile.pronouns}</Text>}
             </View>
             {!!profile.category && profile.showCategoryOnProfile !== false && !blocked && (
-              <Text style={{ color: accent, fontSize: 12, fontWeight: '600' }}>{profile.category}</Text>
+              <Text style={{ color: accentText, fontSize: 12, fontWeight: '700' }}>{profile.category}</Text>
             )}
             {profile.showBio !== false && !!profile.bio && !blocked && (
               <Text style={{ color: c.text, marginTop: 2, fontFamily: textFont }}>{profile.bio}</Text>
@@ -284,11 +285,11 @@ export default function UserProfileScreen() {
             )}
             {visibleLinks.length > 0 ? visibleLinks.map((lnk) => (
               <TouchableOpacity key={lnk.id} onPress={() => Linking.openURL(lnk.url)}>
-                <Text style={{ color: accent, marginTop: 3, fontWeight: '600', fontSize: 13 }}>🔗 {lnk.title}</Text>
+                <Text style={{ color: accentText, marginTop: 3, fontWeight: '700', fontSize: 13 }}>🔗 {lnk.title}</Text>
               </TouchableOpacity>
             )) : !blocked && profile.showLinks !== false && !!profile.website ? (
               <TouchableOpacity onPress={() => Linking.openURL(profile.website.startsWith('http') ? profile.website : `https://${profile.website}`)}>
-                <Text style={{ color: accent, marginTop: 2 }}>{profile.website}</Text>
+                <Text style={{ color: accentText, marginTop: 2, fontWeight: '600' }}>{profile.website}</Text>
               </TouchableOpacity>
             ) : null}
             {!blocked && !!profile.showContact && (!!profile.contactEmail || !!profile.contactPhone) && (
@@ -315,12 +316,12 @@ export default function UserProfileScreen() {
               const joined = getChannelRole(ch, myUid) !== 'none';
               return (
                 <TouchableOpacity key={ch.id} onPress={async () => { if (!joined) await joinChannelIdempotent(ch, myUid); setActiveCh(ch); }} style={[styles.chRow, { backgroundColor: c.input }]}>
-                  <Ionicons name="megaphone-outline" size={17} color={accent} />
+                  <Ionicons name="megaphone-outline" size={17} color={accentText} />
                   <View style={{ flex: 1 }}>
                     <Text style={{ color: c.text, fontWeight: '700', fontSize: 13 }} numberOfLines={1}>{ch.name}</Text>
                     <Text style={{ color: c.muted, fontSize: 11 }}>{ch.memberCount || ch.members?.length || 1} members</Text>
                   </View>
-                  <Text style={{ color: accent, fontWeight: '800', fontSize: 12 }}>{joined ? 'Open' : 'Join'}</Text>
+                  <Text style={{ color: accentText, fontWeight: '800', fontSize: 12 }}>{joined ? 'Open' : 'Join'}</Text>
                 </TouchableOpacity>
               );
             })}
@@ -350,7 +351,7 @@ export default function UserProfileScreen() {
                 ] as const)
                   .filter((t) => appearance.visibleTabs.includes(t.k))
                   .map((t) => (
-                    <TouchableOpacity key={t.k} onPress={() => setTab(t.k)} style={[styles.tabBtn, tab === t.k && { borderBottomColor: accent, borderBottomWidth: 2 }]}>
+                    <TouchableOpacity key={t.k} onPress={() => setTab(t.k)} style={[styles.tabBtn, tab === t.k && { borderBottomColor: accentText, borderBottomWidth: 2 }]}>
                       <Ionicons name={t.icon} size={22} color={tab === t.k ? c.text : c.muted} />
                     </TouchableOpacity>
                   ))}
@@ -358,7 +359,7 @@ export default function UserProfileScreen() {
             )}
           </View>
         }
-        ListEmptyComponent={canView ? (loadingPosts ? <ActivityIndicator style={{ marginTop: 30 }} color={accent} /> : <Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>No posts yet.</Text>) : null}
+        ListEmptyComponent={canView ? (loadingPosts ? <ActivityIndicator style={{ marginTop: 30 }} color={accentText} /> : <Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>No posts yet.</Text>) : null}
         renderItem={({ item }) => (
           <TouchableOpacity onPress={() => item.mediaType === 'video' ? router.push(`/reels?startId=${item.id}` as any) : setSelectedPost(item)} style={{ margin: 0.6 }}>
             <Image source={{ uri: item.thumbnailUrl || getThumbUrl(item) }} style={{ width: cellW, height: cellW }} />
@@ -395,7 +396,7 @@ const styles = StyleSheet.create({
   ring: { padding: 3, borderRadius: 46 },
   avatar: { width: 80, height: 80, borderRadius: 40 },
   statsRow: { flex: 1, flexDirection: 'row', justifyContent: 'space-around' },
-  stat: { alignItems: 'center' },
+  stat: { alignItems: 'center', paddingVertical: 4, paddingHorizontal: 6 },
   statNum: { fontSize: 17, fontWeight: '800' },
   btnRow: { flexDirection: 'row', gap: 8, marginTop: 12 },
   btn: { flex: 1, paddingVertical: 8, borderRadius: 8, alignItems: 'center' },
@@ -407,4 +408,4 @@ const styles = StyleSheet.create({
   tabBtn: { flex: 1, alignItems: 'center', paddingVertical: 10 },
   badge: { position: 'absolute', top: 6, right: 6 },
 });
-      
+              
