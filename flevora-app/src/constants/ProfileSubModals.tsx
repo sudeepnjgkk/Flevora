@@ -1,19 +1,20 @@
 import React, { useEffect, useState } from 'react';
 import {
   View, Text, Modal, TouchableOpacity, TextInput, Image, FlatList, ScrollView,
-  StyleSheet, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Share,
+  StyleSheet, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Share, RefreshControl,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '../config';
-import { useTheme, BRAND } from './theme';
+import { useTheme, BRAND, BRAND_TEXT } from './theme';
 import {
   checkUsernameAvailable, computeRealInsights, fetchUserStories,
   fetchUsersByIds, removeFollower, respondFollowRequest, uploadAvatarToCloudinary,
 } from './profileHelpers';
 import { toggleFollowUser } from './searchHelpers';
+import { isMutualFriend } from './friendsSystem';
 
 export function EditProfileModal({
   visible, user, uid, onClose,
@@ -99,7 +100,7 @@ export function EditProfileModal({
           <TouchableOpacity onPress={pickPhoto} style={{ alignItems: 'center', marginBottom: 6 }}>
             {avatar ? <Image source={{ uri: avatar }} style={styles.editAv} /> : (
               <View style={[styles.editAv, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}>
-                <Text style={{ color: '#fff', fontSize: 28, fontWeight: '700' }}>{(username || 'U')[0].toUpperCase()}</Text>
+                <Text style={{ color: BRAND_TEXT, fontSize: 28, fontWeight: '700' }}>{(username || 'U')[0].toUpperCase()}</Text>
               </View>
             )}
             <Text style={{ color: BRAND, fontWeight: '700', marginTop: 8 }}>
@@ -132,11 +133,10 @@ export function EditProfileModal({
     </Modal>
   );
 }
-
 export function FollowListModal({
   mode, ids, ownerUid, me, myUid, onClose,
 }: {
-  mode: 'followers' | 'following' | 'requests' | null;
+  mode: 'friends' | 'followers' | 'following' | 'requests' | null;
   ids: string[];
   ownerUid: string;
   me: any;
@@ -146,14 +146,33 @@ export function FollowListModal({
   const { c } = useTheme();
   const router = useRouter();
   const [users, setUsers] = useState<any[]>([]);
+  const [pageSize, setPageSize] = useState(30);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [err, setErr] = useState('');
   const [q, setQ] = useState('');
+
+  const load = async () => {
+    if (!mode) return;
+    setErr('');
+    try {
+      const blocked = new Set(Array.isArray(me?.blockedUsers) ? me.blockedUsers : []);
+      const list = await fetchUsersByIds(ids.slice(0, pageSize));
+      setUsers(list.filter((u) => !blocked.has(u.id) && !['suspended', 'deleted', 'deactivated'].includes(u.status)));
+    } catch {
+      setErr('Could not load list.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  };
 
   useEffect(() => {
     if (!mode) return;
     setLoading(true);
-    fetchUsersByIds(ids).then(setUsers).finally(() => setLoading(false));
-  }, [mode, ids.join(',')]);
+    setQ('');
+    load();
+  }, [mode, ids.join(','), pageSize]);
 
   if (!mode) return null;
   const isOwner = ownerUid === myUid;
@@ -167,25 +186,40 @@ export function FollowListModal({
       <View style={[styles.wrap, { backgroundColor: c.background }]}>
         <View style={[styles.header, { borderBottomColor: c.border }]}>
           <TouchableOpacity onPress={onClose}><Ionicons name="arrow-back" size={24} color={c.text} /></TouchableOpacity>
-          <Text style={[styles.title, { color: c.text, textTransform: 'capitalize' }]}>{mode}</Text>
+          <Text style={[styles.title, { color: c.text, textTransform: 'capitalize' }]}>
+            {mode === 'friends' ? `Friends (${ids.length})` : mode}
+          </Text>
           <View style={{ width: 24 }} />
         </View>
         <TextInput
           style={[styles.searchIn, { backgroundColor: c.input, color: c.text }]}
-          placeholder="Search..."
+          placeholder="Search by username or name..."
           placeholderTextColor={c.muted}
           value={q}
           onChangeText={setQ}
         />
         {loading ? (
           <ActivityIndicator style={{ marginTop: 30 }} color={BRAND} />
+        ) : err ? (
+          <View style={{ alignItems: 'center', marginTop: 40 }}>
+            <Text style={{ color: c.muted }}>{err}</Text>
+            <TouchableOpacity onPress={load} style={{ marginTop: 10 }}><Text style={{ color: BRAND, fontWeight: '700' }}>Retry</Text></TouchableOpacity>
+          </View>
         ) : (
           <FlatList
             data={filtered}
             keyExtractor={(u) => u.id}
-            ListEmptyComponent={<Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>No users here yet.</Text>}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); load(); }} tintColor={BRAND} />}
+            onEndReached={() => ids.length > pageSize && setPageSize((p) => p + 25)}
+            onEndReachedThreshold={0.4}
+            ListEmptyComponent={
+              <Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>
+                {mode === 'friends' ? 'No mutual friends yet. Follow users who follow you back!' : 'No users here yet.'}
+              </Text>
+            }
             renderItem={({ item }) => {
               const iFollow = Array.isArray(me?.following) && me.following.includes(item.id);
+              const mutual = isMutualFriend(me, item.id);
               return (
                 <TouchableOpacity
                   style={[styles.row, { borderBottomColor: c.border }]}
@@ -193,17 +227,24 @@ export function FollowListModal({
                 >
                   {item.avatar ? <Image source={{ uri: item.avatar }} style={styles.rowAv} /> : (
                     <View style={[styles.rowAv, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}>
-                      <Text style={{ color: '#fff', fontWeight: '700' }}>{(item.username || 'U')[0].toUpperCase()}</Text>
+                      <Text style={{ color: BRAND_TEXT, fontWeight: '700' }}>{(item.username || 'U')[0].toUpperCase()}</Text>
                     </View>
                   )}
                   <View style={{ flex: 1 }}>
-                    <Text style={{ color: c.text, fontWeight: '700' }}>@{item.username}</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                      <Text style={{ color: c.text, fontWeight: '700' }}>@{item.username}</Text>
+                      {mutual && (
+                        <View style={[styles.friendTag, { backgroundColor: `${BRAND}28` }]}>
+                          <Text style={{ color: BRAND, fontSize: 10, fontWeight: '800' }}>Friend</Text>
+                        </View>
+                      )}
+                    </View>
                     {!!item.fullName && <Text style={{ color: c.muted, fontSize: 12 }}>{item.fullName}</Text>}
                   </View>
                   {mode === 'requests' && isOwner ? (
                     <View style={{ flexDirection: 'row', gap: 6 }}>
                       <TouchableOpacity onPress={() => respondFollowRequest(myUid, item.id, true)} style={[styles.smBtn, { backgroundColor: BRAND }]}>
-                        <Text style={{ color: '#fff', fontWeight: '700', fontSize: 12 }}>Confirm</Text>
+                        <Text style={{ color: BRAND_TEXT, fontWeight: '700', fontSize: 12 }}>Confirm</Text>
                       </TouchableOpacity>
                       <TouchableOpacity onPress={() => respondFollowRequest(myUid, item.id, false)} style={[styles.smBtn, { backgroundColor: c.input }]}>
                         <Text style={{ color: c.text, fontWeight: '700', fontSize: 12 }}>Delete</Text>
@@ -215,7 +256,7 @@ export function FollowListModal({
                     </TouchableOpacity>
                   ) : item.id !== myUid ? (
                     <TouchableOpacity onPress={() => toggleFollowUser(item, me, myUid)} style={[styles.smBtn, { backgroundColor: iFollow ? c.input : BRAND }]}>
-                      <Text style={{ color: iFollow ? c.text : '#fff', fontWeight: '700', fontSize: 12 }}>{iFollow ? 'Following' : 'Follow'}</Text>
+                      <Text style={{ color: iFollow ? c.text : BRAND_TEXT, fontWeight: '700', fontSize: 12 }}>{iFollow ? 'Following' : 'Follow'}</Text>
                     </TouchableOpacity>
                   ) : null}
                 </TouchableOpacity>
@@ -305,7 +346,7 @@ export function HighlightModal({
               >
                 <Image source={{ uri: item.mediaUrl }} style={{ width: '100%', height: '100%' }} />
                 <View style={[styles.checkDot, { backgroundColor: picked ? BRAND : 'rgba(0,0,0,0.4)' }]}>
-                  {picked && <Ionicons name="checkmark" size={14} color="#fff" />}
+                  {picked && <Ionicons name="checkmark" size={14} color={BRAND_TEXT} />}
                 </View>
               </TouchableOpacity>
             );
@@ -365,7 +406,7 @@ export function ProfessionalModal({
                 onPress={() => setAccountType(t)}
                 style={[styles.typeChip, { backgroundColor: accountType === t ? BRAND : c.input }]}
               >
-                <Text style={{ color: accountType === t ? '#fff' : c.text, fontWeight: '700', textTransform: 'capitalize' }}>{t}</Text>
+                <Text style={{ color: accountType === t ? BRAND_TEXT : c.text, fontWeight: '700', textTransform: 'capitalize' }}>{t}</Text>
               </TouchableOpacity>
             ))}
           </View>
@@ -377,7 +418,7 @@ export function ProfessionalModal({
             onChangeText={setCategory}
           />
           <TouchableOpacity onPress={saveType} style={[styles.saveBtn, { backgroundColor: BRAND }]}>
-            <Text style={{ color: '#fff', fontWeight: '800' }}>Save Account Settings</Text>
+            <Text style={{ color: BRAND_TEXT, fontWeight: '800' }}>Save Account Settings</Text>
           </TouchableOpacity>
         </ScrollView>
       </View>
@@ -399,6 +440,7 @@ const styles = StyleSheet.create({
   searchIn: { margin: 12, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 9, fontSize: 14 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 0.5 },
   rowAv: { width: 42, height: 42, borderRadius: 21 },
+  friendTag: { paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6 },
   smBtn: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
   checkDot: { position: 'absolute', top: 6, right: 6, width: 22, height: 22, borderRadius: 11, justifyContent: 'center', alignItems: 'center', borderWidth: 1.5, borderColor: '#fff' },
   insGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
@@ -406,4 +448,3 @@ const styles = StyleSheet.create({
   typeChip: { flex: 1, paddingVertical: 10, borderRadius: 10, alignItems: 'center' },
   saveBtn: { paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
 });
-                      
