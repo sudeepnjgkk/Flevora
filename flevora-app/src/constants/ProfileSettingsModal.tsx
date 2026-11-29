@@ -33,7 +33,8 @@ export function ProfileSettingsModal({
   const [hiddenWords, setHiddenWords] = useState('');
   const [blockedUsers, setBlockedUsers] = useState<any[]>([]);
   const [mutedUsers, setMutedUsers] = useState<any[]>([]);
-  const [subView, setSubView] = useState<'main' | 'blocked' | 'muted' | 'hiddenWords' | 'report'>('main');
+  const [hiddenCreators, setHiddenCreators] = useState<any[]>([]);
+  const [subView, setSubView] = useState<'main' | 'blocked' | 'muted' | 'hiddenCreators' | 'hiddenWords' | 'report'>('main');
   const [bugText, setBugText] = useState('');
 
   useEffect(() => {
@@ -55,6 +56,13 @@ export function ProfileSettingsModal({
       else setBlockedUsers([]);
       if (Array.isArray(d.mutedUsers) && d.mutedUsers.length) setMutedUsers(await fetchUsersByIds(d.mutedUsers));
       else setMutedUsers([]);
+      if (Array.isArray(d.hiddenCreators) && d.hiddenCreators.length) {
+        const fetched = await fetchUsersByIds(d.hiddenCreators);
+        const byId = new Map(fetched.map((u: any) => [u.id, u]));
+        setHiddenCreators(d.hiddenCreators.map((id: string) => byId.get(id) || { id, username: 'Unavailable User' }));
+      } else {
+        setHiddenCreators([]);
+      }
     });
   }, [visible, uid]);
 
@@ -145,8 +153,7 @@ export function ProfileSettingsModal({
   };
 
   const cycle = <T extends string>(arr: T[], cur: T): T => arr[(arr.indexOf(cur) + 1) % arr.length];
-
-  return (
+      return (
     <Modal visible={visible} animationType="slide" onRequestClose={() => subView !== 'main' ? setSubView('main') : onClose()}>
       <View style={[styles.wrap, { backgroundColor: c.background }]}>
         <View style={[styles.header, { borderBottomColor: c.border }]}>
@@ -154,7 +161,11 @@ export function ProfileSettingsModal({
             <Ionicons name="arrow-back" size={24} color={c.text} />
           </TouchableOpacity>
           <Text style={[styles.title, { color: c.text }]}>
-            {subView === 'blocked' ? 'Blocked Accounts' : subView === 'muted' ? 'Muted Accounts' : subView === 'hiddenWords' ? 'Hidden Words' : subView === 'report' ? 'Report a Problem' : t.settings}
+            {subView === 'blocked' ? 'Blocked Accounts' :
+             subView === 'muted' ? 'Muted Accounts' :
+             subView === 'hiddenCreators' ? 'Hidden Creators' :
+             subView === 'hiddenWords' ? 'Hidden Words' :
+             subView === 'report' ? 'Report a Problem' : t.settings}
           </Text>
           <View style={{ width: 24 }} />
         </View>
@@ -180,6 +191,35 @@ export function ProfileSettingsModal({
                 <Text style={{ color: c.text, fontWeight: '700', flex: 1 }}>@{u.username}</Text>
                 <TouchableOpacity onPress={async () => { await updatePref({ mutedUsers: arrayRemove(u.id) }); setMutedUsers((p) => p.filter((x) => x.id !== u.id)); }}>
                   <Text style={{ color: BRAND, fontWeight: '700' }}>Unmute</Text>
+                </TouchableOpacity>
+              </View>
+            ))}
+          </ScrollView>
+        ) : subView === 'hiddenCreators' ? (
+          <ScrollView contentContainerStyle={{ padding: 14 }}>
+            {hiddenCreators.length === 0 ? (
+              <Text style={{ color: c.muted, textAlign: 'center', marginTop: 30 }}>No hidden creators.</Text>
+            ) : hiddenCreators.map((u) => (
+              <View key={u.id} style={[styles.row, { borderBottomColor: c.border, gap: 10 }]}>
+                {u.photoUrl || u.avatar ? (
+                  <Image source={{ uri: u.photoUrl || u.avatar }} style={styles.av} />
+                ) : (
+                  <View style={[styles.av, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}>
+                    <Ionicons name="person" size={16} color="#111" />
+                  </View>
+                )}
+                <Text style={{ color: c.text, fontWeight: '700', flex: 1 }}>@{u.username || 'Unavailable User'}</Text>
+                <TouchableOpacity onPress={() => Alert.alert('Unhide Creator?', `Show Reels from @${u.username || 'this user'} again?`, [
+                  { text: 'Cancel', style: 'cancel' },
+                  {
+                    text: 'Unhide',
+                    onPress: async () => {
+                      await updatePref({ hiddenCreators: arrayRemove(u.id) });
+                      setHiddenCreators((p) => p.filter((x) => x.id !== u.id));
+                    },
+                  },
+                ])}>
+                  <Text style={{ color: BRAND, fontWeight: '800' }}>Unhide</Text>
                 </TouchableOpacity>
               </View>
             ))}
@@ -232,6 +272,7 @@ export function ProfileSettingsModal({
             <View style={[styles.row, { borderBottomColor: c.border }]}><Text style={{ color: c.text }}>{t.likeNotif}</Text><Switch value={notifLikes} onValueChange={(v) => { setNotifLikes(v); updatePref({ notifLikes: v }); }} trackColor={{ true: BRAND }} /></View>
             <View style={[styles.row, { borderBottomColor: c.border }]}><Text style={{ color: c.text }}>{t.commentNotif}</Text><Switch value={notifComments} onValueChange={(v) => { setNotifComments(v); updatePref({ notifComments: v }); }} trackColor={{ true: BRAND }} /></View>
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => setSubView('muted')}><Text style={{ color: c.text }}>Muted Accounts ({mutedUsers.length})</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>
+            <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => setSubView('hiddenCreators')}><Text style={{ color: c.text }}>Hidden Creators ({hiddenCreators.length})</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={async () => { await AsyncStorage.removeItem(`flevora_searches_${uid}`); Alert.alert('Cleared', 'Search history cleared.'); }}><Text style={{ color: c.text }}>Clear Search History</Text><Ionicons name="trash-outline" size={18} color={c.muted} /></TouchableOpacity>
 
             <Text style={[styles.sec, { color: c.muted }]}>APP & SUPPORT</Text>
@@ -255,7 +296,8 @@ const styles = StyleSheet.create({
   title: { fontSize: 16, fontWeight: '800' },
   sec: { fontSize: 11, fontWeight: '800', paddingHorizontal: 14, paddingTop: 18, paddingBottom: 6 },
   row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 13, borderBottomWidth: 0.5 },
+  av: { width: 34, height: 34, borderRadius: 17 },
   input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
   btn: { paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
 });
-            
+    
