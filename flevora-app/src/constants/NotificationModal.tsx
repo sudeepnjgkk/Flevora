@@ -1,8 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, Modal, FlatList, TouchableOpacity, Image, ActivityIndicator, Alert, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { collection, query, where, orderBy, limit, onSnapshot, updateDoc, doc, arrayUnion, arrayRemove } from 'firebase/firestore';
+import {
+  collection, query, where, orderBy, limit, onSnapshot, updateDoc, doc,
+  getDoc, getDocs, arrayUnion, arrayRemove,
+} from 'firebase/firestore';
 import { auth, db } from '../config';
 import { useTheme, BRAND, BRAND_TEXT } from './theme';
 import { StoryViewerModal } from './StoryViewerModal';
@@ -23,7 +26,8 @@ export function NotificationModal({ visible, onClose }: { visible: boolean; onCl
   const uid = auth.currentUser?.uid || '';
   const [filter, setFilter] = useState<'all' | 'following' | 'unread'>('all');
   const [lim, setLim] = useState(25);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [err, setErr] = useState(false);
   const [items, setItems] = useState<any[]>([]);
   const [me, setMe] = useState<any>({});
   const [usersMap, setUsersMap] = useState<Record<string, any>>({});
@@ -31,27 +35,43 @@ export function NotificationModal({ visible, onClose }: { visible: boolean; onCl
   const [storiesMap, setStoriesMap] = useState<Record<string, any>>({});
   const [viewStory, setViewStory] = useState<any[] | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const loadedOnceRef = useRef(false);
 
   useEffect(() => {
-    if (!uid || !visible) return;
-    setLoading(true);
-    const u1 = onSnapshot(query(collection(db, 'notifications'), where('toUid', '==', uid), orderBy('createdAt', 'desc'), limit(lim)), (s) => {
-      setItems(s.docs.map((d) => ({ id: d.id, ...d.data() })));
-      setLoading(false);
-    }, () => setLoading(false));
-    const u2 = onSnapshot(collection(db, 'users'), (s) => {
-      const m: Record<string, any> = {};
-      s.docs.forEach((d) => { m[d.id] = { id: d.id, ...d.data() }; });
-      setUsersMap(m);
-      if (m[uid]) setMe(m[uid]);
-    });
-    const u3 = onSnapshot(collection(db, 'posts'), (s) => {
-      const m: Record<string, any> = {}; s.docs.forEach((d) => { m[d.id] = { id: d.id, ...d.data() }; }); setPostsMap(m);
-    });
-    const u4 = onSnapshot(collection(db, 'stories'), (s) => {
-      const m: Record<string, any> = {}; s.docs.forEach((d) => { m[d.id] = { id: d.id, ...d.data() }; }); setStoriesMap(m);
-    });
-    return () => { u1(); u2(); u3(); u4(); };
+    if (!uid || !visible) {
+      loadedOnceRef.current = false;
+      return;
+    }
+    if (!loadedOnceRef.current) {
+      setLoading(true);
+      loadedOnceRef.current = true;
+      Promise.all([
+        getDoc(doc(db, 'users', uid)).then((s) => s.exists() && setMe({ id: s.id, ...s.data() })).catch(() => {}),
+        getDocs(query(collection(db, 'users'), limit(60))).then((s) => {
+          const m: Record<string, any> = {};
+          s.docs.forEach((d) => { m[d.id] = { id: d.id, ...d.data() }; });
+          setUsersMap(m);
+        }).catch(() => {}),
+        getDocs(query(collection(db, 'posts'), limit(40))).then((s) => {
+          const m: Record<string, any> = {};
+          s.docs.forEach((d) => { m[d.id] = { id: d.id, ...d.data() }; });
+          setPostsMap(m);
+        }).catch(() => {}),
+      ]).catch(() => {});
+    }
+    setErr(false);
+    const unsub = onSnapshot(
+      query(collection(db, 'notifications'), where('toUid', '==', uid), orderBy('createdAt', 'desc'), limit(lim)),
+      (s) => {
+        setItems(s.docs.map((d) => ({ id: d.id, ...d.data() })));
+        setLoading(false);
+      },
+      () => {
+        setErr(true);
+        setLoading(false);
+      }
+    );
+    return () => unsub();
   }, [uid, visible, lim]);
 
   const grouped = useMemo(() => {
@@ -115,12 +135,14 @@ export function NotificationModal({ visible, onClose }: { visible: boolean; onCl
     }
   };
 
-  const onTapItem = (item: any) => {
+  const onTapItem = async (item: any) => {
     markRead(item);
     if (item.storyId) {
-      const st = storiesMap[item.storyId];
-      if (st && (!st.expiresAt || st.expiresAt > Date.now())) setViewStory([st]);
-      else Alert.alert('Story Unavailable', 'This story has expired or was deleted.');
+      const stSnap = storiesMap[item.storyId] || (await getDoc(doc(db, 'stories', item.storyId)).then((d) => (d.exists() ? { id: d.id, ...d.data() } : null)).catch(() => null));
+      if (stSnap && (!stSnap.expiresAt || stSnap.expiresAt > Date.now())) {
+        setStoriesMap((p) => ({ ...p, [stSnap.id]: stSnap }));
+        setViewStory([stSnap]);
+      } else Alert.alert('Story Unavailable', 'This story has expired or was deleted.');
       return;
     }
     onClose();
@@ -147,9 +169,14 @@ export function NotificationModal({ visible, onClose }: { visible: boolean; onCl
           ))}
         </View>
 
-        {loading ? <ActivityIndicator size="large" color={BRAND} style={{ marginTop: 40 }} /> : (
+        {loading ? <ActivityIndicator size="large" color={BRAND} style={{ marginTop: 40 }} /> : err ? (
+          <View style={{ alignItems: 'center', marginTop: 60 }}>
+            <Text style={{ color: c.muted }}>Could not load notifications</Text>
+            <TouchableOpacity onPress={() => setLim((n) => n + 1)} style={{ marginTop: 10 }}><Text style={{ color: BRAND, fontWeight: '700' }}>Retry</Text></TouchableOpacity>
+          </View>
+        ) : (
           <FlatList
-            data={grouped} keyExtractor={(i) => i.id} onEndReached={() => setLim((n) => n + 20)} onEndReachedThreshold={0.4}
+            data={grouped} keyExtractor={(i) => i.id} onEndReached={() => items.length >= lim && setLim((n) => n + 20)} onEndReachedThreshold={0.4}
             ListEmptyComponent={
               <View style={{ alignItems: 'center', marginTop: 80 }}>
                 <Ionicons name="heart-outline" size={48} color={c.muted} />
@@ -158,10 +185,9 @@ export function NotificationModal({ visible, onClose }: { visible: boolean; onCl
             }
             renderItem={({ item }) => {
               const u = usersMap[item.fromUid];
-              const dp = u?.photoUrl || u?.avatar || '';
+              const dp = item.fromAvatar || u?.photoUrl || u?.avatar || '';
               const post = postsMap[item.postId || item.reelId];
-              const st = storiesMap[item.storyId];
-              const thumb = item.mediaUrl || st?.mediaUrl || (post?.mediaType === 'video' ? post?.mediaUrl?.replace(/\.[^/.]+$/, '.jpg') : post?.mediaUrl);
+              const thumb = item.mediaUrl || (post?.mediaType === 'video' ? (post?.thumbnailUrl || post?.mediaUrl?.replace(/\.[^/.]+$/, '.jpg')) : post?.mediaUrl);
               const isF = Array.isArray(me?.following) && me.following.includes(item.fromUid);
               const msg = item.groupCount > 1 ? `and ${item.groupCount - 1} others liked your post.` : item.message;
               const collabStatus = item.actionStatus || item.status;
@@ -184,17 +210,11 @@ export function NotificationModal({ visible, onClose }: { visible: boolean; onCl
                         <TouchableOpacity onPress={() => handleReq(item, false)} style={[s.reqBtn, { backgroundColor: c.surface }]}><Text style={{ color: c.text, fontWeight: '700', fontSize: 12 }}>Delete</Text></TouchableOpacity>
                       </View>
                     )}
-                    {item.type === 'follow_request' && item.actionStatus !== 'pending' && (
-                      <Text style={{ color: c.muted, fontSize: 12, marginTop: 2, textTransform: 'capitalize' }}>{item.actionStatus}</Text>
-                    )}
                     {isPendingCollab && (
                       <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
                         <TouchableOpacity disabled={busyId === item.id} onPress={() => handleCollab(item, true)} style={s.reqBtn}><Text style={{ color: BRAND_TEXT, fontWeight: '700', fontSize: 12 }}>Accept</Text></TouchableOpacity>
                         <TouchableOpacity disabled={busyId === item.id} onPress={() => handleCollab(item, false)} style={[s.reqBtn, { backgroundColor: c.surface }]}><Text style={{ color: c.text, fontWeight: '700', fontSize: 12 }}>Decline</Text></TouchableOpacity>
                       </View>
-                    )}
-                    {item.type === 'collab_invite' && (collabStatus === 'accepted' || collabStatus === 'declined') && (
-                      <Text style={{ color: c.muted, fontSize: 12, marginTop: 2, textTransform: 'capitalize' }}>{collabStatus}</Text>
                     )}
                   </View>
                   {item.type === 'follow' && item.fromUid ? (
