@@ -19,6 +19,7 @@ import {
 import { canViewChannel, getChannelRole, joinChannelIdempotent } from '../constants/broadcastCapabilities';
 import { BroadcastRoomModal } from '../constants/BroadcastRoomModal';
 import { BroadcastChannelsHub } from '../constants/BroadcastChannelsHub';
+import { LiveDiscoveryModal } from '../constants/LiveDiscoveryModal';
 
 export default function ExploreScreen() {
   const router = useRouter();
@@ -48,6 +49,7 @@ export default function ExploreScreen() {
   const [publicChannels, setPublicChannels] = useState<any[]>([]);
   const [activeCh, setActiveCh] = useState<any>(null);
   const [hubOpen, setHubOpen] = useState(false);
+  const [liveOpen, setLiveOpen] = useState(false);
   const [searchLoading, setSearchLoading] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
 
@@ -304,6 +306,10 @@ export default function ExploreScreen() {
           ListHeaderComponent={
             <View style={{ paddingBottom: 8 }}>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12, gap: 8, paddingVertical: 8 }}>
+                <TouchableOpacity onPress={() => setLiveOpen(true)} style={[styles.chip, { backgroundColor: '#EF4444', borderColor: '#EF4444', flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
+                  <Ionicons name="radio" size={14} color="#fff" />
+                  <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>Live Now</Text>
+                </TouchableOpacity>
                 <TouchableOpacity onPress={() => setHubOpen(true)} style={[styles.chip, { backgroundColor: BRAND, borderColor: BRAND, flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
                   <Ionicons name="megaphone-outline" size={14} color={BRAND_TEXT} />
                   <Text style={{ color: BRAND_TEXT, fontWeight: '800', fontSize: 12 }}>Channels</Text>
@@ -334,6 +340,7 @@ export default function ExploreScreen() {
       <ExplorePostModal post={selectedPost} author={selectedPost ? userCache[selectedPost.uid] : null} me={me} onClose={() => setSelectedPost(null)} onPressTag={openHashtagView} onPressPlace={openPlaceView} />
       <BroadcastRoomModal visible={!!activeCh} channel={activeCh} myUid={myUid} me={me} onClose={() => setActiveCh(null)} />
       <BroadcastChannelsHub visible={hubOpen} myUid={myUid} me={me} onClose={() => setHubOpen(false)} />
+      <LiveDiscoveryModal visible={liveOpen} onClose={() => setLiveOpen(false)} />
     </View>
   );
 }
