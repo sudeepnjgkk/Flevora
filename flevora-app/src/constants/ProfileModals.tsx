@@ -4,10 +4,9 @@ import { Ionicons } from '@expo/vector-icons';
 import { useTheme, BRAND, NEON } from './theme';
 
 const CREATE_ITEMS = [
-  { key: 'post', label: 'Post', sub: 'Share single or multiple photos to your feed', icon: 'images-outline', color: NEON.purple },
-  { key: 'reel', label: 'Reel', sub: 'Upload short vertical video with cover & audio', icon: 'film-outline', color: NEON.pink },
+  { key: 'post', label: 'Post', sub: 'Share single or multiple photos & videos to your feed', icon: 'images-outline', color: NEON.purple },
+  { key: 'reel', label: 'Reel', sub: 'Record or edit vertical video with filters, text & voiceover', icon: 'film-outline', color: NEON.pink },
   { key: 'story', label: 'Story', sub: '24-hour photo or video with text & stickers', icon: 'add-circle-outline', color: '#3B82F6' },
-  { key: 'live', label: 'Live', sub: 'Live stream setup & broadcast check', icon: 'radio-outline', color: '#EF4444' },
 ];
 
 export function CreateMenuModal({ visible, onClose, onSelect, c }: any) {
@@ -20,7 +19,7 @@ export function CreateMenuModal({ visible, onClose, onSelect, c }: any) {
           <View style={s.handle} />
           <Text style={[s.title, { color: th.text }]}>Create</Text>
           {CREATE_ITEMS.map((it) => (
-            <TouchableOpacity key={it.key} style={s.row} onPress={() => { onClose(); onSelect?.(it.key); }}>
+            <TouchableOpacity key={it.key} style={s.row} onPress={() => { onClose(); setTimeout(() => onSelect?.(it.key), 80); }}>
               <View style={[s.iconBox, { backgroundColor: `${it.color}1E` }]}>
                 <Ionicons name={it.icon as any} size={22} color={it.color} />
               </View>
@@ -57,9 +56,7 @@ export function FollowersModal({ visible, onClose, initialTab, user, allUsers, o
           </View>
           <FlatList data={list} keyExtractor={(i) => i.id} ListEmptyComponent={<Text style={{ color: c.muted, textAlign: 'center', padding: 20 }}>No users</Text>} renderItem={({ item }) => (
             <TouchableOpacity style={s.row} onPress={() => { onClose(); onOpenUser?.(item.id); }}>
-              {item.photoUrl
-
- || item.avatar ? <Image source={{ uri: item.photoUrl || item.avatar }} style={s.av} /> : <View style={[s.av, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}><Ionicons name="person" size={18} color="#fff" /></View>}
+              {item.photoUrl || item.avatar ? <Image source={{ uri: item.photoUrl || item.avatar }} style={s.av} /> : <View style={[s.av, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}><Ionicons name="person" size={18} color="#fff" /></View>}
               <Text style={{ color: c.text, fontWeight: '700', flex: 1 }}>@{item.username}</Text>
             </TouchableOpacity>
           )} />
