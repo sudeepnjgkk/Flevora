@@ -141,13 +141,12 @@ export function CommentModal({ postId, post, onClose }: { postId: string | null;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const loadedPostRef = useRef<string | null>(null);
 
-  // One-time bounded user fetch (no live users listener = zero random re-renders!)
   useEffect(() => {
     if (!postId) return;
     getDocs(query(collection(db, 'users'), limit(50))).then((snap) => {
       const m: Record<string, any> = {};
       snap.docs.forEach((d) => { m[d.id] = { id: d.id, ...d.data() }; });
-      setUsersMap(m);
+      setUsersMap((prev) => ({ ...prev, ...m }));
     }).catch(() => {});
     if (uid) {
       getDoc(doc(db, 'users', uid)).then((s) => {
@@ -156,7 +155,6 @@ export function CommentModal({ postId, post, onClose }: { postId: string | null;
     }
   }, [postId, uid]);
 
-  // Single stable listener: initialLoading runs ONLY when postId changes, NEVER on pagination or updates!
   useEffect(() => {
     if (!postId) {
       setComments([]);
@@ -206,7 +204,7 @@ export function CommentModal({ postId, post, onClose }: { postId: string | null;
       if ((me.blockedUsers || []).includes(cm.uid) || (usersMap[cm.uid]?.blockedUsers || []).includes(uid)) return false;
       if (cm.isHidden && !isPostOwner) return false;
       if (cm.isHidden && isPostOwner && !showHidden) return false;
-            if (Array.isArray(me.hiddenWords) && me.hiddenWords.some((w: string) => w && (cm.text || '').toLowerCase().includes(w.toLowerCase()))) return false;
+      if (Array.isArray(me.hiddenWords) && me.hiddenWords.some((w: string) => w && (cm.text || '').toLowerCase().includes(w.toLowerCase()))) return false;
       return true;
     });
     return [...filtered].sort((a, b) => {
@@ -311,7 +309,7 @@ export function CommentModal({ postId, post, onClose }: { postId: string | null;
 
   return (
     <Modal visible={!!postId} animationType="slide" transparent onRequestClose={onClose}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={s.backdrop}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.backdrop}>
         <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={onClose} />
         <View style={[s.sheet, { backgroundColor: c.card }]}>
           <View style={[s.hdr, { borderBottomColor: c.border }]}>
@@ -328,7 +326,7 @@ export function CommentModal({ postId, post, onClose }: { postId: string | null;
           ) : err ? (
             <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
               <Text style={{ color: c.muted }}>Failed to load comments</Text>
-              <TouchableOpacity onPress={() => setLim((n) => n)} style={{ marginTop: 10 }}><Text style={{ color: BRAND, fontWeight: '700' }}>Retry</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => setLim((n) => n + 1)} style={{ marginTop: 10 }}><Text style={{ color: BRAND, fontWeight: '700' }}>Retry</Text></TouchableOpacity>
             </View>
           ) : (
             <FlatList
@@ -406,4 +404,4 @@ const s = StyleSheet.create({
   miniAv: { width: 28, height: 28, borderRadius: 14 },
   inp: { flex: 1, borderRadius: 22, paddingHorizontal: 14, paddingVertical: 8, fontSize: 14 },
 });
-              
+                                                                 
