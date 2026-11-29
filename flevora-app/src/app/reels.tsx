@@ -40,9 +40,11 @@ function ReelItem({
   const uid = auth.currentUser?.uid || '';
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
+  const [screenLocked, setScreenLocked] = useState(false);
   const [buffering, setBuffering] = useState(true);
   const [videoErr, setVideoErr] = useState(false);
   const [progressRatio, setProgressRatio] = useState(0);
+
   const [liked, setLiked] = useState(Array.isArray(item.likes) && item.likes.includes(uid));
   const [likeCount, setLikeCount] = useState(Array.isArray(item.likes) ? item.likes.length : 0);
   const [reposted, setReposted] = useState(Array.isArray(item.reposts) && item.reposts.includes(uid));
@@ -52,18 +54,18 @@ function ReelItem({
   const [optOpen, setOptOpen] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
   const [captions, setCaptions] = useState(false);
-  const [speed, setSpeed] = useState(item.playbackSpeed || 1);
-  const [speedLocked, setSpeedLocked] = useState(false);
-  const [holdHint, setHoldHint] = useState('');
+
+  const baseSpeed = item.playbackSpeed || 1;
+  const [speed, setSpeed] = useState(baseSpeed);
+  const [hold2x, setHold2x] = useState(false);
   const [heartPop, setHeartPop] = useState(false);
 
   const lastTap = useRef(0);
   const tapTimer = useRef<any>(null);
   const holdTimer = useRef<any>(null);
-  const startY = useRef(0);
-  const lockedRef = useRef(false);
   const holdingRef = useRef(false);
   const viewedRef = useRef(false);
+  const likeBusyRef = useRef(false);
 
   const player = useVideoPlayer(item.mediaUrl, (p) => {
     p.loop = !autoScroll;
@@ -72,8 +74,10 @@ function ReelItem({
   });
 
   useEffect(() => {
-    setLiked(Array.isArray(item.likes) && item.likes.includes(uid));
-    setLikeCount(Array.isArray(item.likes) ? item.likes.length : 0);
+    if (!likeBusyRef.current) {
+      setLiked(Array.isArray(item.likes) && item.likes.includes(uid));
+      setLikeCount(Array.isArray(item.likes) ? item.likes.length : 0);
+    }
     setReposted(Array.isArray(item.reposts) && item.reposts.includes(uid));
     setRepostCount(Array.isArray(item.reposts) ? item.reposts.length : 0);
   }, [item.likes, item.reposts, uid]);
@@ -86,6 +90,7 @@ function ReelItem({
     const s1 = player.addListener('statusChange', ({ status }) => {
       setBuffering(status === 'loading');
       setVideoErr(status === 'error');
+      if (status === 'error') { setHold2x(false); setSpeed(baseSpeed); }
     });
     const s2 = player.addListener('timeUpdate', ({ currentTime }) => {
       const dur = player.duration || item.duration || 1;
@@ -96,11 +101,20 @@ function ReelItem({
       }
     });
     return () => { s1.remove(); s2.remove(); };
-  }, [player, active, focused, appActive, item.id, item.uid, item.duration, uid]);
+  }, [player, active, focused, appActive, item.id, item.uid, item.duration, uid, baseSpeed]);
 
-  useEffect(() => { if (!active) { setSpeed(item.playbackSpeed || 1); setSpeedLocked(false); } }, [active]);
+  useEffect(() => {
+    if (!active || !focused || !appActive || paused) {
+      if (holdTimer.current) clearTimeout(holdTimer.current);
+      holdingRef.current = false;
+      setHold2x(false);
+      setSpeed(baseSpeed);
+      if (!active) setScreenLocked(false);
+    }
+  }, [active, focused, appActive, paused, baseSpeed]);
+
   useEffect(() => { player.loop = !autoScroll; }, [autoScroll]);
-  useEffect(() => { player.playbackRate = speed; }, [speed]);
+  useEffect(() => { player.playbackRate = hold2x ? 2 : speed; }, [speed, hold2x]);
   useEffect(() => { player.muted = muted; }, [muted]);
   useEffect(() => {
     if (!autoScroll || !active || !focused) return;
@@ -122,11 +136,13 @@ function ReelItem({
   const audioMeta = getAudioMeta(item, owner);
   const filterPreset = REEL_FILTERS.find((f) => f.name === item.filter);
 
-  const triggerLike = (forceLike = false) => {
+  const triggerLike = async (forceLike = false) => {
+    if (screenLocked || likeBusyRef.current) return;
     if (forceLike) { setHeartPop(true); setTimeout(() => setHeartPop(false), 650); }
     const prevCount = likeCount;
-    togglePostLike({
-      post: { ...item, likes: liked ? [uid] : [] },
+    likeBusyRef.current = true;
+    await togglePostLike({
+      post: item,
       myUid: uid,
       me,
       targetUser: owner,
@@ -134,9 +150,11 @@ function ReelItem({
       onOptimistic: (nextLiked) => { setLiked(nextLiked); setLikeCount(Math.max(0, prevCount + (nextLiked ? 1 : -1))); },
       onRollback: (wasLiked) => { setLiked(wasLiked); setLikeCount(prevCount); },
     });
+    likeBusyRef.current = false;
   };
 
   const handleCenterPress = () => {
+    if (screenLocked) return;
     const now = Date.now();
     if (now - lastTap.current < 280) {
       if (tapTimer.current) clearTimeout(tapTimer.current);
@@ -148,37 +166,26 @@ function ReelItem({
     }
   };
 
-  const onEdgeStart = (e: any) => {
-    startY.current = e.nativeEvent.pageY;
+  const onHold2xStart = () => {
+    if (screenLocked || paused || videoErr || !active || !focused) return;
     holdingRef.current = false;
+    if (holdTimer.current) clearTimeout(holdTimer.current);
     holdTimer.current = setTimeout(() => {
       holdingRef.current = true;
-      lockedRef.current = false;
-      setSpeed(2);
-      setHoldHint('2x Speed • Slide down to lock');
-    }, 220);
+      setHold2x(true);
+    }, 180);
   };
 
-  const onEdgeMove = (e: any) => {
-    if (!holdingRef.current) return;
-    const dy = e.nativeEvent.pageY - startY.current;
-    if (dy > 45) { lockedRef.current = true; setHoldHint('🔒 Release to lock 2x speed'); }
-    else if (dy < -25) { lockedRef.current = false; setSpeed(1); setSpeedLocked(false); setHoldHint('1x Normal speed'); }
-    else { lockedRef.current = false; setHoldHint('2x Speed • Slide down to lock'); }
-  };
-
-  const onEdgeEnd = () => {
+  const onHold2xEnd = () => {
     if (holdTimer.current) clearTimeout(holdTimer.current);
     if (holdingRef.current) {
-      if (lockedRef.current) { setSpeed(2); setSpeedLocked(true); }
-      else { setSpeed(1); setSpeedLocked(false); }
+      holdingRef.current = false;
+      setHold2x(false);
     }
-    holdingRef.current = false;
-    setHoldHint('');
   };
 
   const toggleRepost = async () => {
-    if (!uid) return;
+    if (!uid || screenLocked) return;
     if (item.allowRepost === false && !isOwner) return Alert.alert('Disabled', 'Reposting is turned off for this Reel.');
     const next = !reposted; setReposted(next); setRepostCount((c) => Math.max(0, c + (next ? 1 : -1)));
     try {
@@ -189,9 +196,9 @@ function ReelItem({
 
   const saveThought = async (txt: string) => { setThoughtOpen(false); if (uid) await updateDoc(doc(db, 'posts', item.id), { [`repostThoughts.${uid}`]: txt || deleteField() }).catch(() => {}); };
   const deleteRepost = async () => { setThoughtOpen(false); if (!uid) return; setReposted(false); setRepostCount((c) => Math.max(0, c - 1)); await updateDoc(doc(db, 'posts', item.id), { reposts: arrayRemove(uid), [`repostThoughts.${uid}`]: deleteField() }).catch(() => {}); };
-  const toggleSave = () => toggleSavePost({ postId: item.id, myUid: uid, me, onOptimistic: setSaved, onRollback: setSaved });
+  const toggleSave = () => !screenLocked && toggleSavePost({ postId: item.id, myUid: uid, me, onOptimistic: setSaved, onRollback: setSaved });
   const toggleFollow = async () => {
-    if (!uid || uid === item.uid) return;
+    if (!uid || uid === item.uid || screenLocked) return;
     await updateDoc(doc(db, 'users', uid), { following: following ? arrayRemove(item.uid) : arrayUnion(item.uid) }).catch(() => {});
     await updateDoc(doc(db, 'users', item.uid), { followers: following ? arrayRemove(uid) : arrayUnion(uid) }).catch(() => {});
   };
@@ -200,9 +207,9 @@ function ReelItem({
     <Text style={s.capTxt} numberOfLines={2}>
       {txt.split(/([@#][a-zA-Z0-9._]+)/g).map((part, idx) =>
         part.startsWith('#') ? (
-          <Text key={idx} style={{ color: BRAND, fontWeight: '700' }} onPress={() => router.navigate({ pathname: '/explore', params: { q: part } } as any)}>{part}</Text>
+          <Text key={idx} style={{ color: BRAND, fontWeight: '700' }} onPress={() => !screenLocked && router.navigate({ pathname: '/explore', params: { q: part } } as any)}>{part}</Text>
         ) : part.startsWith('@') ? (
-          <Text key={idx} style={{ color: '#93C5FD', fontWeight: '700' }} onPress={() => router.navigate({ pathname: '/explore', params: { q: part.slice(1) } } as any)}>{part}</Text>
+          <Text key={idx} style={{ color: '#93C5FD', fontWeight: '700' }} onPress={() => !screenLocked && router.navigate({ pathname: '/explore', params: { q: part.slice(1) } } as any)}>{part}</Text>
         ) : (
           <Text key={idx}>{part}</Text>
         )
@@ -215,9 +222,14 @@ function ReelItem({
       {!!filterPreset && filterPreset.opacity > 0 && (
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity }]} />
       )}
-      <Pressable onPress={handleCenterPress} onLongPress={() => setOptOpen(true)} delayLongPress={400} style={[StyleSheet.absoluteFill, { zIndex: 1 }]} />
-      <View onTouchStart={onEdgeStart} onTouchMove={onEdgeMove} onTouchEnd={onEdgeEnd} style={[s.edgeZone, { left: 0 }]} />
-      <View onTouchStart={onEdgeStart} onTouchMove={onEdgeMove} onTouchEnd={onEdgeEnd} style={[s.edgeZone, { right: 0, bottom: 320 }]} />
+      <Pressable onPress={handleCenterPress} onLongPress={() => !screenLocked && setOptOpen(true)} delayLongPress={450} style={[StyleSheet.absoluteFill, { zIndex: 1 }]} />
+
+      {!screenLocked && (
+        <>
+          <View onTouchStart={onHold2xStart} onTouchEnd={onHold2xEnd} onTouchCancel={onHold2xEnd} style={[s.edgeZone, { left: 0 }]} />
+          <View onTouchStart={onHold2xStart} onTouchEnd={onHold2xEnd} onTouchCancel={onHold2xEnd} style={[s.edgeZone, { right: 0, bottom: 320 }]} />
+        </>
+      )}
 
       {buffering && !videoErr && <ActivityIndicator size="large" color={BRAND} style={s.centerIcon} />}
       {videoErr && (
@@ -231,17 +243,21 @@ function ReelItem({
       )}
       {paused && !videoErr && <Ionicons name="play" size={56} color="rgba(255,255,255,0.85)" style={s.centerIcon} pointerEvents="none" />}
       {heartPop && <Ionicons name="heart" size={86} color="#EF4444" style={s.centerIcon} pointerEvents="none" />}
-      {!!holdHint && <View style={s.hintPill}><Text style={{ color: '#fff', fontWeight: '700', fontSize: 12 }}>{holdHint}</Text></View>}
-      {speedLocked && !holdHint && (
-        <TouchableOpacity onPress={() => { setSpeed(1); setSpeedLocked(false); }} style={s.hintPill}>
-          <Text style={{ color: '#fff', fontWeight: '700', fontSize: 12 }}>2x 🔒 Tap for 1x</Text>
-        </TouchableOpacity>
+      {hold2x && (
+        <View style={s.hintPill} pointerEvents="none">
+          <Text style={{ color: BRAND, fontWeight: '800', fontSize: 13 }}>2x Speed</Text>
+        </View>
       )}
       {captions && (!!item.captionsList?.[0]?.text || !!item.caption) && (
         <View style={s.ccBox}><Text style={{ color: '#fff', fontSize: 13 }}>{item.captionsList?.[0]?.text || item.caption}</Text></View>
       )}
 
-      {!fullscreen && (
+      <TouchableOpacity onPress={() => setScreenLocked((l) => !l)} style={[s.lockBtn, screenLocked && { backgroundColor: BRAND }]}>
+        <Ionicons name={screenLocked ? 'lock-closed' : 'lock-open-outline'} size={17} color={screenLocked ? '#111' : '#fff'} />
+        {screenLocked && <Text style={{ color: '#111', fontWeight: '800', fontSize: 11 }}>Unlock</Text>}
+      </TouchableOpacity>
+
+      {!fullscreen && !screenLocked && (
         <>
           <TouchableOpacity onPress={() => setMuted((m) => !m)} style={s.muteBtn}>
             <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={18} color="#fff" />
@@ -267,7 +283,9 @@ function ReelItem({
               <Ionicons name="musical-notes" size={13} color="#fff" />
               <Text style={{ color: '#fff', fontSize: 12, fontWeight: '600' }} numberOfLines={1}>{audioMeta.title} • {audioMeta.artist}</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={onComment} style={s.addCommentBar}><Text style={{ color: 'rgba(255,255,255,0.8)', fontSize: 13 }}>{item.commentsDisabled ? 'Comments disabled' : 'Add comment...'}</Text></TouchableOpacity>
+            <TouchableOpacity onPress={onComment} activeOpacity={0.8} style={s.addCommentBar}>
+              <Text style={{ color: 'rgba(255,255,255,0.85)', fontSize: 13 }}>{item.commentsDisabled ? 'Comments disabled' : 'Add comment...'}</Text>
+            </TouchableOpacity>
           </View>
 
           <View style={s.rightCol}>
@@ -303,7 +321,7 @@ function ReelItem({
         muted={muted}
         onToggleMute={() => setMuted((m) => !m)}
         speed={speed}
-        onChangeSpeed={(sp: number) => { setSpeed(sp); setSpeedLocked(sp !== 1); }}
+        onChangeSpeed={(sp: number) => setSpeed(sp)}
         autoScroll={autoScroll}
         onToggleAutoScroll={onToggleAutoScroll}
         captions={captions}
@@ -390,6 +408,10 @@ export default function ReelsScreen() {
   const undoRepost = async () => { if (!uid || !toastReelId) return; const r = toastReelId; setToastReelId(null); await updateDoc(doc(db, 'posts', r), { reposts: arrayRemove(uid), [`repostThoughts.${uid}`]: deleteField() }).catch(() => {}); };
   const onView = useRef(({ viewableItems }: any) => { if (viewableItems[0]?.item?.id) setActiveId(viewableItems[0].item.id); }).current;
 
+  const openCommentSafe = useCallback((reel: any) => {
+    setCommentPost((prev: any) => (prev?.id === reel.id ? prev : reel));
+  }, []);
+
   const handleInterested = async (reel: any) => {
     try {
       const res = await saveReelInterest({ reel, myUid: uid, me, interested: true });
@@ -409,7 +431,7 @@ export default function ReelsScreen() {
   const handleHideCreator = async (targetUid: string) => {
     if (!uid || !targetUid || targetUid === uid) return;
     await updateDoc(doc(db, 'users', uid), { hiddenCreators: arrayUnion(targetUid) }).catch(() => {});
-    Alert.alert('Creator Hidden', 'Reels from this creator are hidden.');
+    Alert.alert('Creator Hidden', 'You can unhide creators anytime in Settings & Privacy → Hidden Creators.');
   };
 
   const handleArchiveReel = async (reel: any) => {
@@ -440,7 +462,7 @@ export default function ReelsScreen() {
             item={item} active={item.id === activeId} focused={focused} appActive={appActive}
             me={me} owner={usersMap[item.uid]} autoScroll={autoScroll}
             onToggleAutoScroll={() => setAutoScroll((v) => !v)} onNextReel={() => goNext(item.id)}
-            onComment={() => setCommentPost(item)} onShare={() => setShareReel(item)} onLikes={() => setLikesPost(item)}
+            onComment={() => openCommentSafe(item)} onShare={() => setShareReel(item)} onLikes={() => setLikesPost(item)}
             onRepostToast={showRepostToast} onSaveSheet={() => setSaveTarget(item)}
             onOpenMoreModal={(type: string, reel: any) => setMoreModal({ type, reel })}
             onInterested={handleInterested} onHideCreator={handleHideCreator}
@@ -475,15 +497,16 @@ export default function ReelsScreen() {
 const s = StyleSheet.create({
   topTabs: { position: 'absolute', top: 46, alignSelf: 'center', flexDirection: 'row', gap: 14, zIndex: 40 },
   reel: { height: H, backgroundColor: '#000', justifyContent: 'flex-end' },
-  edgeZone: { position: 'absolute', top: 90, bottom: 160, width: 52, zIndex: 10 },
+  edgeZone: { position: 'absolute', top: 96, bottom: 170, width: 68, zIndex: 12 },
   centerIcon: { position: 'absolute', alignSelf: 'center', top: '44%', zIndex: 15 },
+  lockBtn: { position: 'absolute', top: 48, left: 14, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(0,0,0,0.5)', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 18, zIndex: 45 },
   muteBtn: { position: 'absolute', top: 48, right: 14, backgroundColor: 'rgba(0,0,0,0.45)', padding: 8, borderRadius: 18, zIndex: 40 },
-  hintPill: { position: 'absolute', bottom: 150, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.72)', paddingHorizontal: 14, paddingVertical: 7, borderRadius: 18, zIndex: 45 },
+  hintPill: { position: 'absolute', top: 92, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.75)', paddingHorizontal: 14, paddingVertical: 6, borderRadius: 18, zIndex: 45 },
   ccBox: { position: 'absolute', bottom: 180, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.75)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, maxWidth: '80%', zIndex: 25 },
   rightCol: { position: 'absolute', right: 12, bottom: 26, alignItems: 'center', gap: 16, zIndex: 40, elevation: 40 },
   actBtn: { alignItems: 'center' },
   actTxt: { color: '#fff', fontSize: 12, fontWeight: '700', marginTop: 2, textShadowColor: 'rgba(0,0,0,0.8)', textShadowRadius: 3 },
-  bottomInfo: { padding: 14, paddingRight: 74, zIndex: 25, elevation: 25 },
+  bottomInfo: { padding: 14, paddingRight: 74, zIndex: 30, elevation: 30 },
   thoughtTrigger: { alignSelf: 'flex-start', alignItems: 'center', marginBottom: 8 },
   thoughtPill: { backgroundColor: '#fff', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, marginBottom: 4, maxWidth: 180 },
   thoughtMiniAv: { width: 34, height: 34, borderRadius: 17, borderWidth: 1.5, borderColor: '#fff' },
@@ -492,7 +515,7 @@ const s = StyleSheet.create({
   followPill: { borderWidth: 1, borderColor: '#fff', borderRadius: 8, paddingHorizontal: 10, paddingVertical: 3 },
   capTxt: { color: '#fff', fontSize: 14, marginTop: 6 },
   audioPill: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, backgroundColor: 'rgba(0,0,0,0.45)', alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, maxWidth: '85%' },
-  addCommentBar: { marginTop: 10, backgroundColor: 'rgba(255,255,255,0.14)', borderRadius: 20, paddingHorizontal: 14, paddingVertical: 9 },
+  addCommentBar: { marginTop: 10, backgroundColor: 'rgba(255,255,255,0.16)', borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10 },
   progTrack: { height: 2.5, backgroundColor: 'rgba(255,255,255,0.25)', width: '100%', zIndex: 35 },
   progFill: { height: 2.5, backgroundColor: BRAND },
   toast: { position: 'absolute', left: 12, right: 12, bottom: 12, backgroundColor: '#262626', borderRadius: 10, paddingHorizontal: 16, paddingVertical: 13, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', zIndex: 50, elevation: 50 },
