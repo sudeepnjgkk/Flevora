@@ -15,13 +15,14 @@ import { NotificationSettingsModal } from './NotificationSettingsModal';
 import { unregisterDevicePushToken } from './push';
 
 export function ProfileSettingsModal({
-  visible, onClose, onOpenEdit, onOpenRequests, onOpenPro,
+  visible, onClose, onOpenEdit, onOpenRequests, onOpenPro, onOpenCustomize,
 }: {
   visible: boolean;
   onClose: () => void;
   onOpenEdit?: () => void;
   onOpenRequests?: () => void;
   onOpenPro?: () => void;
+  onOpenCustomize?: () => void;
 }) {
   const { isDark, toggleTheme, c } = useTheme();
   const { lang, setLang, t } = useLang();
@@ -255,6 +256,7 @@ export function ProfileSettingsModal({
           <ScrollView contentContainerStyle={{ paddingBottom: 32 }}>
             <Text style={[styles.sec, { color: c.muted }]}>YOUR ACCOUNT</Text>
             {onOpenEdit && <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => { onClose(); onOpenEdit(); }}><Text style={{ color: c.text }}>Personal Details & Edit Profile</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>}
+            {onOpenCustomize && <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => { onClose(); onOpenCustomize(); }}><Text style={{ color: c.text, fontWeight: '600' }}>Profile Customization & Appearance</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>}
             {onOpenPro && <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => { onClose(); onOpenPro(); }}><Text style={{ color: c.text, fontWeight: '600' }}>Professional Account & Dashboard</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>}
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={handlePasswordReset}><Text style={{ color: c.text }}>Password & Security (Reset Link)</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={downloadMyData}><Text style={{ color: c.text }}>Download Your Information</Text><Ionicons name="download-outline" size={18} color={c.muted} /></TouchableOpacity>
@@ -329,4 +331,4 @@ const styles = StyleSheet.create({
   input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
   btn: { paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
 });
-            
+    
