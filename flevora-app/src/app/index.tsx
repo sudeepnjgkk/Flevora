@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, Image, TouchableOpacity, FlatList, ScrollView, Dimensions, StyleSheet, Alert, RefreshControl, Modal, TextInput } from 'react-native';
+import { View, Text, Image, TouchableOpacity, FlatList, ScrollView, Dimensions, StyleSheet, RefreshControl, Modal, TextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -16,6 +16,7 @@ import { saveRepostThought, toggleRepost } from '../constants/repostSystem';
 import { SaveButton, SaveCollectionSheet } from '../constants/SaveModals';
 import { toggleSavePost } from '../constants/saveSystem';
 import { updatePublishedPost } from '../constants/postCreationSystem';
+import { FlevoraActionSheet, FlevoraConfirmSheet, SheetActionItem } from '../constants/FlevoraActionSheet';
 
 const W = Dimensions.get('window').width;
 
@@ -72,6 +73,10 @@ export default function HomeScreen() {
   const [storyList, setStoryList] = useState<any[] | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
+  const [menuPost, setMenuPost] = useState<any>(null);
+  const [deleteConfirmPost, setDeleteConfirmPost] = useState<any>(null);
+  const [accountMenu, setAccountMenu] = useState<{ targetUid: string; stories: any[] } | null>(null);
+
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
 
   useEffect(() => {
@@ -92,7 +97,7 @@ export default function HomeScreen() {
     }, () => {});
     return () => { u1(); u2(); u3(); };
   }, [uid, limitCount]);
-    const toggleLike = (post: any, forceLike = false) => {
+   const toggleLike = (post: any, forceLike = false) => {
     const prevLikes: string[] = Array.isArray(post.likes) ? post.likes : [];
     togglePostLike({
       post, myUid: uid, me, targetUser: userMap[post.uid], forceLike,
@@ -118,29 +123,6 @@ export default function HomeScreen() {
     });
   };
 
-  const onAvatarLongPress = (targetUid: string, userStories: any[]) => {
-    const isMuted = Array.isArray(me?.mutedUsers) && me.mutedUsers.includes(targetUid);
-    const btns: any[] = [];
-    if (userStories.length > 0) btns.push({ text: 'View Story', onPress: () => setStoryList(userStories) });
-    btns.push({ text: 'View Profile', onPress: () => router.push(`/user/${targetUid}` as any) });
-    if (targetUid !== uid) btns.push({ text: isMuted ? 'Unmute' : 'Mute', onPress: () => updateDoc(doc(db, 'users', uid), { mutedUsers: isMuted ? arrayRemove(targetUid) : arrayUnion(targetUid) }) });
-    btns.push({ text: 'Cancel', style: 'cancel' });
-    Alert.alert('Account Options', undefined, btns);
-  };
-
-  const openPostOptions = (post: any) => {
-    const btns: any[] = [
-      { text: 'Save to Collection', onPress: () => setSaveTarget(post) },
-      { text: 'Report Post', style: 'destructive', onPress: () => addDoc(collection(db, 'reports'), { postId: post.id, type: 'post', status: 'pending', reportedBy: uid, createdAt: serverTimestamp() }) },
-    ];
-    if (post.uid === uid) {
-      btns.unshift({ text: 'Delete Post', style: 'destructive', onPress: () => deleteDoc(doc(db, 'posts', post.id)) });
-      btns.unshift({ text: 'Edit Post', onPress: () => { setEditPost(post); setEditCap(post.caption || ''); setEditLoc(post.location || ''); } });
-    }
-    btns.push({ text: 'Cancel', style: 'cancel' });
-    Alert.alert('Post Options', undefined, btns);
-  };
-
   const onView = useRef(({ viewableItems }: any) => { if (viewableItems[0]?.item?.id) setActiveId(viewableItems[0].item.id); }).current;
 
   const visiblePosts = posts.filter((p) => {
@@ -149,6 +131,34 @@ export default function HomeScreen() {
     if (p.audience === 'followers') return Array.isArray(me?.following) && me.following.includes(p.uid);
     return true;
   });
+
+  const postSheetItems: SheetActionItem[] = menuPost ? [
+    ...(menuPost.uid === uid ? [
+      { key: 'edit', label: 'Edit Caption & Location', icon: 'create-outline' as const, onPress: () => { setEditPost(menuPost); setEditCap(menuPost.caption || ''); setEditLoc(menuPost.location || ''); } },
+    ] : []),
+    { key: 'save', label: 'Save to Collection', icon: 'bookmark-outline', onPress: () => setSaveTarget(menuPost) },
+    { key: 'share', label: 'Share Post', icon: 'paper-plane-outline', onPress: () => setSharePost(menuPost) },
+    ...(menuPost.uid !== uid ? [
+      { key: 'report', label: 'Report Post', icon: 'flag-outline' as const, destructive: true, dividerBefore: true, onPress: () => addDoc(collection(db, 'reports'), { postId: menuPost.id, type: 'post', status: 'pending', reportedBy: uid, createdAt: serverTimestamp() }) },
+    ] : [
+      { key: 'delete', label: 'Delete Post', icon: 'trash-outline' as const, destructive: true, dividerBefore: true, onPress: () => setDeleteConfirmPost(menuPost) },
+    ]),
+  ] : [];
+
+  const accountSheetItems: SheetActionItem[] = accountMenu ? [
+    ...(accountMenu.stories.length > 0 ? [{ key: 'story', label: 'View Story', icon: 'radio-button-on-outline' as const, onPress: () => setStoryList(accountMenu.stories) }] : []),
+    { key: 'profile', label: 'View Profile', icon: 'person-outline', onPress: () => router.push(`/user/${accountMenu.targetUid}` as any) },
+    ...(accountMenu.targetUid !== uid ? [{
+      key: 'mute',
+      label: Array.isArray(me?.mutedUsers) && me.mutedUsers.includes(accountMenu.targetUid) ? 'Unmute Account' : 'Mute Account',
+      icon: 'volume-mute-outline' as const,
+      destructive: true,
+      onPress: () => {
+        const isMuted = Array.isArray(me?.mutedUsers) && me.mutedUsers.includes(accountMenu.targetUid);
+        updateDoc(doc(db, 'users', uid), { mutedUsers: isMuted ? arrayRemove(accountMenu.targetUid) : arrayUnion(accountMenu.targetUid) });
+      },
+    }] : []),
+  ] : [];
 
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
@@ -177,7 +187,7 @@ export default function HomeScreen() {
             <View style={[s.card, { borderBottomColor: c.border }]}>
               {!!reposterFriendUid && (
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingTop: 8 }}>
-                  <Ionicons name="repeat" size={14} color="#10B981" />
+                  <Ionicons name="repeat" size={14} color={c.success} />
                   <Text style={{ color: c.muted, fontSize: 12, fontWeight: '600' }} numberOfLines={1}>
                     @{userMap[reposterFriendUid]?.username || 'friend'} reposted
                     {item.repostThoughts?.[reposterFriendUid] ? ` • "${item.repostThoughts[reposterFriendUid]}"` : ''}
@@ -187,18 +197,18 @@ export default function HomeScreen() {
 
               <View style={s.rowHead}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  <TouchableOpacity onPress={() => (hasStory ? setStoryList(userStories) : router.push(`/user/${item.uid}` as any))} onLongPress={() => onAvatarLongPress(item.uid, userStories)} style={[s.avRing, { borderColor: hasStory ? NEON.pink : 'transparent' }]}>
-                    {dp ? <Image source={{ uri: dp }} style={s.av} /> : <View style={[s.av, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}><Ionicons name="person" size={18} color="#111827" /></View>}
+                  <TouchableOpacity onPress={() => (hasStory ? setStoryList(userStories) : router.push(`/user/${item.uid}` as any))} onLongPress={() => setAccountMenu({ targetUid: item.uid, stories: userStories })} style={[s.avRing, { borderColor: hasStory ? NEON.pink : 'transparent' }]}>
+                    {dp ? <Image source={{ uri: dp }} style={s.av} /> : <View style={[s.av, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}><Ionicons name="person" size={18} color={BRAND_TEXT} /></View>}
                   </TouchableOpacity>
                   <View>
                     <TouchableOpacity onPress={() => router.push(`/user/${item.uid}` as any)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                       <Text style={{ color: c.text, fontWeight: '700', fontSize: 14 }}>@{uname}</Text>
-                      {owner?.verified && <Ionicons name="checkmark-circle" size={14} color={BRAND} />}
+                      {owner?.verified && <Ionicons name="checkmark-circle" size={14} color="#3B82F6" />}
                     </TouchableOpacity>
                     {!!item.location && <Text style={{ color: c.muted, fontSize: 11 }}>{item.location}</Text>}
                   </View>
                 </View>
-                <TouchableOpacity onPress={() => openPostOptions(item)} hitSlop={8}><Ionicons name="ellipsis-vertical" size={18} color={c.muted} /></TouchableOpacity>
+                <TouchableOpacity onPress={() => setMenuPost(item)} hitSlop={8}><Ionicons name="ellipsis-vertical" size={18} color={c.muted} /></TouchableOpacity>
               </View>
 
               {mediaArr.length > 1 ? (
@@ -240,7 +250,7 @@ export default function HomeScreen() {
                 <Text style={{ color: c.text, fontWeight: '700', fontSize: 13 }}>
                   {item.hideLikeCount && item.uid !== uid ? 'Liked by others' : formatLikesLabel(item.likes?.length || 0)}
                 </Text>
-                {!!item.repostThoughts?.[uid] && <Text style={{ color: '#10B981', fontSize: 12, fontWeight: '600', marginTop: 2 }}>Your thought: "{item.repostThoughts[uid]}"</Text>}
+                {!!item.repostThoughts?.[uid] && <Text style={{ color: c.success, fontSize: 12, fontWeight: '600', marginTop: 2 }}>Your thought: "{item.repostThoughts[uid]}"</Text>}
                 {!!item.caption && <Text style={{ color: c.text, marginTop: 3 }}><Text style={{ fontWeight: '700' }}>@{uname} </Text>{item.caption}</Text>}
                 {!item.commentsDisabled && !!item.commentsCount && <TouchableOpacity onPress={() => setCommentPost(item)}><Text style={{ color: c.muted, fontSize: 12, marginTop: 3 }}>View all {item.commentsCount} comments</Text></TouchableOpacity>}
                 <Text style={{ color: c.muted, fontSize: 11, marginTop: 3 }}>{formatTime(item.createdAt)}</Text>
@@ -249,6 +259,29 @@ export default function HomeScreen() {
           );
         }}
       />
+
+      <FlevoraActionSheet
+        visible={!!menuPost}
+        title={menuPost?.uid === uid ? 'Your Post' : `@${userMap[menuPost?.uid]?.username || 'Post'}`}
+        subtitle={menuPost?.caption || undefined}
+        items={postSheetItems}
+        onClose={() => setMenuPost(null)}
+      />
+      <FlevoraConfirmSheet
+        visible={!!deleteConfirmPost}
+        title="Delete Post?"
+        message="This post will be permanently removed from your profile and feed."
+        confirmLabel="Delete"
+        onConfirm={() => { if (deleteConfirmPost) deleteDoc(doc(db, 'posts', deleteConfirmPost.id)); }}
+        onClose={() => setDeleteConfirmPost(null)}
+      />
+      <FlevoraActionSheet
+        visible={!!accountMenu}
+        title="Account Options"
+        items={accountSheetItems}
+        onClose={() => setAccountMenu(null)}
+      />
+
       <CommentModal postId={commentPost?.id || null} post={commentPost} onClose={() => setCommentPost(null)} />
       <ShareModal post={sharePost} onClose={() => setSharePost(null)} />
       <StoryViewerModal visible={!!storyList} stories={storyList || []} onClose={() => setStoryList(null)} onAddStory={() => {}} />
@@ -286,4 +319,4 @@ const s = StyleSheet.create({
   eInp: { borderRadius: 10, padding: 12 },
   eBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
 });
-        
+                          
