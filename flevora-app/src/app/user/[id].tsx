@@ -20,8 +20,9 @@ import { NoteDetailModal, canSeeNote } from '../../constants/NoteModal';
 import { canViewChannel, getChannelRole, joinChannelIdempotent } from '../../constants/broadcastCapabilities';
 import { BroadcastRoomModal } from '../../constants/BroadcastRoomModal';
 import { getMutualFriendIds, isMutualFriend } from '../../constants/friendsSystem';
+import { buildCustomizedGridList, getProfileAppearance, ProfileLinkItem } from '../../constants/profileCustomizationSystem';
 
-const W = (Dimensions.get('window').width - 4) / 3;
+const SCREEN_W = Dimensions.get('window').width;
 
 export default function UserProfileScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -187,10 +188,22 @@ export default function UserProfileScreen() {
   }
   if (!profile) return <View style={[styles.center, { backgroundColor: c.background }]}><ActivityIndicator size="large" color={BRAND} /></View>;
 
+  const appearance = getProfileAppearance(profile);
+  const accent = appearance.accentColor || BRAND;
+  const cols = appearance.gridColumns || 3;
+  const cellW = (SCREEN_W - 4) / cols;
+  const textFont = appearance.textStyle === 'mono' ? 'monospace' : appearance.textStyle === 'editorial' ? 'serif' : undefined;
+
   const followLabel = isFollowing ? 'Following' : isRequested ? 'Requested' : 'Follow';
-  const highlights: any[] = canView && Array.isArray(profile.highlights) ? profile.highlights : [];
+  const highlights: any[] = canView && profile.showHighlights !== false && Array.isArray(profile.highlights) ? profile.highlights : [];
   const visibleChannels = blocked ? [] : channels.filter((ch) => canViewChannel(ch, myUid, me));
-  const displayList = !canView ? [] : tab === 'posts' ? posts.filter((p) => p.mediaType !== 'video') : tab === 'reels' ? posts.filter((p) => p.mediaType === 'video') : tab === 'reposts' ? repostPosts : taggedPosts;
+  const displayList = !canView ? [] :
+    tab === 'posts' ? buildCustomizedGridList(posts.filter((p) => p.mediaType !== 'video'), profile) :
+    tab === 'reels' ? buildCustomizedGridList(posts.filter((p) => p.mediaType === 'video'), profile) :
+    tab === 'reposts' ? repostPosts : taggedPosts;
+  const visibleLinks: ProfileLinkItem[] = !blocked && profile.showLinks !== false && Array.isArray(profile.links)
+    ? profile.links.filter((l: ProfileLinkItem) => l.visible)
+    : [];
   const iBlocked = Array.isArray(me?.blockedUsers) && me.blockedUsers.includes(id);
   const isMuted = Array.isArray(me?.mutedUsers) && me.mutedUsers.includes(id);
   const isRestricted = Array.isArray(me?.restrictedUsers) && me.restrictedUsers.includes(id);
@@ -205,8 +218,8 @@ export default function UserProfileScreen() {
           <Text style={[styles.topTitle, { color: c.text }]} numberOfLines={1}>@{profile.username}</Text>
           {(profile.isVerified || profile.verified) && <Ionicons name="checkmark-circle" size={16} color="#3B82F6" />}
           {mutualFriend && (
-            <View style={[styles.friendPill, { backgroundColor: `${BRAND}28` }]}>
-              <Text style={{ color: BRAND, fontSize: 10, fontWeight: '800' }}>Friend</Text>
+            <View style={[styles.friendPill, { backgroundColor: `${accent}28` }]}>
+              <Text style={{ color: accent, fontSize: 10, fontWeight: '800' }}>Friend</Text>
             </View>
           )}
         </View>
@@ -214,10 +227,11 @@ export default function UserProfileScreen() {
       </View>
 
       <FlatList
+        key={`vgrid_${cols}`}
         data={displayList}
-        numColumns={3}
+        numColumns={cols}
         keyExtractor={(item) => item.id}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadContent(); }} tintColor={BRAND} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadContent(); }} tintColor={accent} />}
         onEndReached={() => {
           if (canView && hasMore && cursor && (tab === 'posts' || tab === 'reels')) {
             fetchUserPostsPage(id, cursor, 18).then((p) => { setPosts((prev) => [...prev, ...p.items]); setCursor(p.lastDoc); setHasMore(p.hasMore); });
@@ -226,6 +240,10 @@ export default function UserProfileScreen() {
         onEndReachedThreshold={0.4}
         ListHeaderComponent={
           <View style={{ paddingHorizontal: 14 }}>
+            {!blocked && profile.showCover !== false && !!profile.coverUrl && (
+              <Image source={{ uri: profile.coverUrl }} style={styles.coverBanner} resizeMode="cover" />
+            )}
+
             <View style={styles.infoRow}>
               <View style={{ alignItems: 'center' }}>
                 {!!activeVisitorNote && (
@@ -237,7 +255,7 @@ export default function UserProfileScreen() {
                 )}
                 <TouchableOpacity disabled={activeStories.length === 0} onPress={() => setStoryViewer({ open: true, title: `@${profile.username}`, items: activeStories })} style={[styles.ring, { borderColor: activeStories.length > 0 ? '#EC4899' : 'transparent', borderWidth: activeStories.length > 0 ? 2.5 : 0 }]}>
                   {profile.avatar ? <Image source={{ uri: profile.avatar }} style={styles.avatar} /> : (
-                    <View style={[styles.avatar, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}>
+                    <View style={[styles.avatar, { backgroundColor: accent, justifyContent: 'center', alignItems: 'center' }]}>
                       <Text style={{ color: BRAND_TEXT, fontSize: 26, fontWeight: '700' }}>{(profile.username || 'U')[0].toUpperCase()}</Text>
                     </View>
                   )}
@@ -247,23 +265,41 @@ export default function UserProfileScreen() {
                 <View style={styles.stat}><Text style={[styles.statNum, { color: c.text }]}>{canView ? posts.length : '—'}</Text><Text style={{ color: c.muted, fontSize: 11 }}>Posts</Text></View>
                 <TouchableOpacity style={styles.stat} disabled={!canView} onPress={() => setFollowMode('followers')}><Text style={[styles.statNum, { color: c.text }]}>{profile.followers?.length || 0}</Text><Text style={{ color: c.muted, fontSize: 11 }}>Followers</Text></TouchableOpacity>
                 <TouchableOpacity style={styles.stat} disabled={!canView} onPress={() => setFollowMode('following')}><Text style={[styles.statNum, { color: c.text }]}>{profile.following?.length || 0}</Text><Text style={{ color: c.muted, fontSize: 11 }}>Following</Text></TouchableOpacity>
-                <TouchableOpacity style={styles.stat} disabled={!canView} onPress={() => setFollowMode('friends')}><Text style={[styles.statNum, { color: BRAND }]}>{canView ? visitorFriendIds.length : '—'}</Text><Text style={{ color: c.muted, fontSize: 11 }}>Friends</Text></TouchableOpacity>
+                <TouchableOpacity style={styles.stat} disabled={!canView} onPress={() => setFollowMode('friends')}><Text style={[styles.statNum, { color: accent }]}>{canView ? visitorFriendIds.length : '—'}</Text><Text style={{ color: c.muted, fontSize: 11 }}>Friends</Text></TouchableOpacity>
               </View>
             </View>
 
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-              <Text style={{ color: c.text, fontWeight: '700', fontSize: 14 }}>{profile.fullName || ''}</Text>
-              {!!profile.pronouns && !blocked && <Text style={{ color: c.muted, fontSize: 12 }}>{profile.pronouns}</Text>}
+              <Text style={{ color: c.text, fontWeight: '700', fontSize: 14, fontFamily: textFont }}>{profile.fullName || ''}</Text>
+              {profile.showPronouns !== false && !!profile.pronouns && !blocked && <Text style={{ color: c.muted, fontSize: 12 }}>{profile.pronouns}</Text>}
             </View>
             {!!profile.category && profile.showCategoryOnProfile !== false && !blocked && (
-              <Text style={{ color: BRAND, fontSize: 12, fontWeight: '600' }}>{profile.category}</Text>
+              <Text style={{ color: accent, fontSize: 12, fontWeight: '600' }}>{profile.category}</Text>
             )}
-            {!!profile.bio && !blocked && <Text style={{ color: c.text, marginTop: 2 }}>{profile.bio}</Text>}
-            {!!profile.website && !blocked && <TouchableOpacity onPress={() => Linking.openURL(profile.website.startsWith('http') ? profile.website : `https://${profile.website}`)}><Text style={{ color: BRAND, marginTop: 2 }}>{profile.website}</Text></TouchableOpacity>}
+            {profile.showBio !== false && !!profile.bio && !blocked && (
+              <Text style={{ color: c.text, marginTop: 2, fontFamily: textFont }}>{profile.bio}</Text>
+            )}
+            {profile.showLocation !== false && !!profile.location && !blocked && (
+              <Text style={{ color: c.muted, fontSize: 12, marginTop: 2 }}>📍 {profile.location}</Text>
+            )}
+            {visibleLinks.length > 0 ? visibleLinks.map((lnk) => (
+              <TouchableOpacity key={lnk.id} onPress={() => Linking.openURL(lnk.url)}>
+                <Text style={{ color: accent, marginTop: 3, fontWeight: '600', fontSize: 13 }}>🔗 {lnk.title}</Text>
+              </TouchableOpacity>
+            )) : !blocked && profile.showLinks !== false && !!profile.website ? (
+              <TouchableOpacity onPress={() => Linking.openURL(profile.website.startsWith('http') ? profile.website : `https://${profile.website}`)}>
+                <Text style={{ color: accent, marginTop: 2 }}>{profile.website}</Text>
+              </TouchableOpacity>
+            ) : null}
+            {!blocked && !!profile.showContact && (!!profile.contactEmail || !!profile.contactPhone) && (
+              <Text style={{ color: c.muted, fontSize: 12, marginTop: 3 }}>
+                Contact: {profile.contactEmail || profile.contactPhone}
+              </Text>
+            )}
 
             {!blocked && (
               <View style={styles.btnRow}>
-                <TouchableOpacity disabled={followBusy} style={[styles.btn, { backgroundColor: isFollowing || isRequested ? c.input : BRAND }]} onPress={handleFollowPress}>
+                <TouchableOpacity disabled={followBusy} style={[styles.btn, { backgroundColor: isFollowing || isRequested ? c.input : accent }]} onPress={handleFollowPress}>
                   <Text style={{ color: isFollowing || isRequested ? c.text : BRAND_TEXT, fontWeight: '700' }}>{followLabel}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity style={[styles.btn, { backgroundColor: c.input }]} onPress={handleMessagePress}>
@@ -279,12 +315,12 @@ export default function UserProfileScreen() {
               const joined = getChannelRole(ch, myUid) !== 'none';
               return (
                 <TouchableOpacity key={ch.id} onPress={async () => { if (!joined) await joinChannelIdempotent(ch, myUid); setActiveCh(ch); }} style={[styles.chRow, { backgroundColor: c.input }]}>
-                  <Ionicons name="megaphone-outline" size={17} color={BRAND} />
+                  <Ionicons name="megaphone-outline" size={17} color={accent} />
                   <View style={{ flex: 1 }}>
                     <Text style={{ color: c.text, fontWeight: '700', fontSize: 13 }} numberOfLines={1}>{ch.name}</Text>
                     <Text style={{ color: c.muted, fontSize: 11 }}>{ch.memberCount || ch.members?.length || 1} members</Text>
                   </View>
-                  <Text style={{ color: BRAND, fontWeight: '800', fontSize: 12 }}>{joined ? 'Open' : 'Join'}</Text>
+                  <Text style={{ color: accent, fontWeight: '800', fontSize: 12 }}>{joined ? 'Open' : 'Join'}</Text>
                 </TouchableOpacity>
               );
             })}
@@ -292,8 +328,8 @@ export default function UserProfileScreen() {
             {highlights.length > 0 && (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 12, paddingVertical: 10 }}>
                 {highlights.map((h) => (
-                  <TouchableOpacity key={h.id} onPress={async () => { const all = await fetchUserStories(id); const items = all.filter((s) => (h.storyIds || []).includes(s.id)); if (items.length) setStoryViewer({ open: true, title: h.title, items }); }} style={{ alignItems: 'center', width: 62 }}>
-                    <Image source={{ uri: h.cover }} style={[styles.hlCircle, { borderColor: BRAND }]} />
+                  <TouchableOpacity key={h.id} onPress={async () => { const all = await fetchUserStories(id); const items = all.filter((s: any) => !s.closeFriendsOnly && (h.storyIds || []).includes(s.id)); if (items.length) setStoryViewer({ open: true, title: h.title, items }); }} style={{ alignItems: 'center', width: 62 }}>
+                    <Image source={{ uri: h.cover }} style={[styles.hlCircle, { borderColor: accent }]} />
                     <Text style={{ color: c.text, fontSize: 11, marginTop: 4 }} numberOfLines={1}>{h.title}</Text>
                   </TouchableOpacity>
                 ))}
@@ -306,19 +342,27 @@ export default function UserProfileScreen() {
               <View style={styles.lockBox}><Ionicons name="lock-closed-outline" size={38} color={c.muted} /><Text style={{ color: c.text, fontWeight: '700', marginTop: 8 }}>This Account is Private</Text><Text style={{ color: c.muted, fontSize: 13 }}>Follow this account to see their photos and reels.</Text></View>
             ) : (
               <View style={[styles.tabs, { borderBottomColor: c.border }]}>
-                {([{ k: 'posts', icon: 'grid-outline' }, { k: 'reels', icon: 'play-circle-outline' }, { k: 'reposts', icon: 'repeat-outline' }, { k: 'tagged', icon: 'person-outline' }] as const).map((t) => (
-                  <TouchableOpacity key={t.k} onPress={() => setTab(t.k)} style={[styles.tabBtn, tab === t.k && { borderBottomColor: c.text, borderBottomWidth: 2 }]}>
-                    <Ionicons name={t.icon} size={22} color={tab === t.k ? c.text : c.muted} />
-                  </TouchableOpacity>
-                ))}
+                {([
+                  { k: 'posts', icon: 'grid-outline' },
+                  { k: 'reels', icon: 'play-circle-outline' },
+                  { k: 'reposts', icon: 'repeat-outline' },
+                  { k: 'tagged', icon: 'person-outline' },
+                ] as const)
+                  .filter((t) => appearance.visibleTabs.includes(t.k))
+                  .map((t) => (
+                    <TouchableOpacity key={t.k} onPress={() => setTab(t.k)} style={[styles.tabBtn, tab === t.k && { borderBottomColor: accent, borderBottomWidth: 2 }]}>
+                      <Ionicons name={t.icon} size={22} color={tab === t.k ? c.text : c.muted} />
+                    </TouchableOpacity>
+                  ))}
               </View>
             )}
           </View>
         }
-        ListEmptyComponent={canView ? (loadingPosts ? <ActivityIndicator style={{ marginTop: 30 }} color={BRAND} /> : <Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>No posts yet.</Text>) : null}
+        ListEmptyComponent={canView ? (loadingPosts ? <ActivityIndicator style={{ marginTop: 30 }} color={accent} /> : <Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>No posts yet.</Text>) : null}
         renderItem={({ item }) => (
           <TouchableOpacity onPress={() => item.mediaType === 'video' ? router.push(`/reels?startId=${item.id}` as any) : setSelectedPost(item)} style={{ margin: 0.6 }}>
-            <Image source={{ uri: item.thumbnailUrl || getThumbUrl(item) }} style={styles.gridImg} />
+            <Image source={{ uri: item.thumbnailUrl || getThumbUrl(item) }} style={{ width: cellW, height: cellW }} />
+            {item._isPinned && <Ionicons name="pin" size={15} color={accent} style={{ position: 'absolute', top: 6, left: 6 }} />}
             {Array.isArray(item.mediaItems) && item.mediaItems.length > 1 ? (
               <Ionicons name="layers" size={16} color="#fff" style={styles.badge} />
             ) : item.mediaType === 'video' ? (
@@ -345,6 +389,7 @@ const styles = StyleSheet.create({
   topBar: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingBottom: 10 },
   topTitle: { fontSize: 18, fontWeight: '800' },
   friendPill: { paddingHorizontal: 7, paddingVertical: 2, borderRadius: 8 },
+  coverBanner: { width: '100%', height: 116, borderRadius: 14, marginBottom: 10 },
   infoRow: { flexDirection: 'row', alignItems: 'center', gap: 18, marginBottom: 10 },
   noteChip: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3, marginBottom: -6, zIndex: 5, maxWidth: 92 },
   ring: { padding: 3, borderRadius: 46 },
@@ -360,7 +405,6 @@ const styles = StyleSheet.create({
   lockBox: { alignItems: 'center', paddingVertical: 48 },
   tabs: { flexDirection: 'row', borderBottomWidth: 1, marginTop: 8 },
   tabBtn: { flex: 1, alignItems: 'center', paddingVertical: 10 },
-  gridImg: { width: W, height: W },
   badge: { position: 'absolute', top: 6, right: 6 },
 });
-                    
+      
