@@ -137,3 +137,73 @@ export function computeDashboardAnalytics(
     storiesCount: stories.length,
   };
 }
+export function computeProfileChecklist(user: any, postsCount: number) {
+  const checks = [
+    { key: 'avatar', label: 'Profile photo added', done: Boolean(user?.avatar || user?.photoUrl) },
+    { key: 'name', label: 'Display name & username set', done: Boolean(user?.fullName && user?.username) },
+    { key: 'bio', label: 'Bio added', done: Boolean(user?.bio && String(user.bio).trim().length > 0) },
+    { key: 'pro', label: 'Professional mode & category set', done: Boolean(user?.accountType && user.accountType !== 'personal' && user?.category) },
+    { key: 'content', label: 'At least 1 post or Reel published', done: postsCount > 0 },
+  ];
+  const completed = checks.filter((c) => c.done).length;
+  return { checks, completed, total: checks.length };
+}
+
+export function getMonetizationReadiness(user: any, posts: any[]) {
+  const isPro = user?.accountType === 'creator' || user?.accountType === 'business';
+  const goodStanding = !user?.status || user.status === 'active';
+  const hasContent = posts.filter((p) => !p.isDeleted).length >= 3;
+  const items = [
+    { label: 'Professional Account (Creator/Business)', ok: isPro },
+    { label: 'Account in Good Standing', ok: goodStanding },
+    { label: 'At least 3 published posts/Reels', ok: hasContent },
+    { label: 'Payout & Ad Server Infrastructure (Future Blaze)', ok: false },
+  ];
+  const readyForChecklist = isPro && goodStanding && hasContent;
+  return {
+    status: !goodStanding ? 'Unavailable' : readyForChecklist ? 'Ready (Payouts Not Active Yet)' : 'Incomplete',
+    items,
+  };
+}
+
+export async function fetchCreatorContentLibrary(uid: string, pageLimit = 40) {
+  if (!uid) return { posts: [], stories: [], collabPosts: [], appeals: [] };
+  const [pSnap, sSnap, cSnap, aSnap] = await Promise.all([
+    getDocs(query(collection(db, 'posts'), where('uid', '==', uid), orderBy('createdAt', 'desc'), limit(pageLimit))).catch(() => null),
+    getDocs(query(collection(db, 'stories'), where('uid', '==', uid), limit(30))).catch(() => null),
+    getDocs(query(collection(db, 'posts'), where('collaborators', 'array-contains', uid), limit(20))).catch(() => null),
+    getDocs(query(collection(db, 'appeals'), where('uid', '==', uid), limit(5))).catch(() => null),
+  ]);
+  return {
+    posts: pSnap ? pSnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((p: any) => !p.isDeleted && p.status !== 'deleted') : [],
+    stories: sSnap ? sSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : [],
+    collabPosts: cSnap ? cSnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((p: any) => !p.isDeleted) : [],
+    appeals: aSnap ? aSnap.docs.map((d) => ({ id: d.id, ...d.data() })) : [],
+  };
+}
+
+export async function updateBrandedDisclosure(postId: string, isBranded: boolean, brandName: string) {
+  await updateDoc(doc(db, 'posts', postId), {
+    isBrandedContent: isBranded,
+    brandPartnerName: isBranded ? brandName.trim() : '',
+    updatedAt: serverTimestamp(),
+  });
+}
+
+export async function loadScheduledSlots(uid: string): Promise<ScheduledSlot[]> {
+  if (!uid) return [];
+  const snap = await getDocs(query(collection(db, 'users', uid, 'scheduled'), orderBy('scheduledForMs', 'asc'), limit(30))).catch(() => null);
+  return snap ? snap.docs.map((d) => ({ id: d.id, ...d.data() } as ScheduledSlot)) : [];
+}
+
+export async function addScheduledSlot(uid: string, slot: Omit<ScheduledSlot, 'id'>): Promise<string> {
+  const ref = await addDoc(collection(db, 'users', uid, 'scheduled'), {
+    ...slot,
+    createdAt: serverTimestamp(),
+  });
+  return ref.id;
+}
+
+export async function cancelScheduledSlot(uid: string, slotId: string): Promise<void> {
+  await deleteDoc(doc(db, 'users', uid, 'scheduled', slotId));
+}
