@@ -11,6 +11,7 @@ import { auth, db } from '../config';
 import { BRAND, BRAND_TEXT } from './theme';
 import { useLang } from './i18n';
 import { storyT } from './storiesCapabilities';
+import { checkIsInCloseFriends } from './friendsSystem';
 import { ShareModal } from './ShareModal';
 import { StoryCreatorModal } from './StoryCreatorModal';
 import { HighlightPickerModal, MentionModal, StoryMoreModal, StorySettingsModal } from './MyStoryModals';
@@ -71,9 +72,17 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
 
   useEffect(() => {
     if (!visible || !story?.id || !uid) return;
+    if (!isOwn && (story.closeFriendsOnly || story.audience === 'Close Friends')) {
+      checkIsInCloseFriends(story.uid, uid).then((allowed) => {
+        if (!allowed) {
+          Alert.alert('Story Unavailable', 'You no longer have access to this Close Friends story.');
+          onClose();
+        }
+      });
+    }
     onMarkSeen?.(story.id);
     if (!isOwn) updateDoc(doc(db, 'stories', story.id), { viewers: arrayUnion(uid) }).catch(() => {});
-  }, [visible, story?.id, uid]);
+  }, [visible, story?.id, story?.uid, story?.closeFriendsOnly, story?.audience, uid, isOwn]);
 
   useEffect(() => {
     if (!visible || !story || paused || showMore || showActivity || showComments || showShare || showHL || showMention || showSettings || showNew) return;
@@ -286,4 +295,3 @@ const s = StyleSheet.create({
   cSheet: { backgroundColor: '#fff', height: '55%', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16 },
   cInp: { flex: 1, backgroundColor: '#F3F4F6', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
 });
-  
