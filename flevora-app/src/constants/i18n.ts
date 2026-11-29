@@ -1,96 +1,78 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// Official Flevora Brand Color: Flevora Lemon Green
-export const BRAND = '#D9FF36';
-export const BRAND_TEXT = '#111827';
+export type Lang = 'English' | 'Hindi' | 'Hinglish';
 
-export const NEON = {
-  purple: BRAND,
-  magenta: '#EC4899',
-  pink: '#F472B6',
-  orange: '#F59E0B',
-} as const;
-
-export const Spacing = {
-  zero: 0,
-  one: 4,
-  two: 8,
-  three: 16,
-  four: 24,
-  five: 32,
-  six: 64,
-} as const;
-
-export const Colors = {
-  light: {
-    text: '#111827',
-    background: '#FFFFFF',
-    card: '#F9FAFB',
-    surface: '#F3F4F6',
-    input: '#F3F4F6',
-    border: '#E5E7EB',
-    muted: '#6B7280',
-    tint: BRAND,
-    onBrand: BRAND_TEXT,
-    accentText: '#3F6212',
-    danger: '#DC2626',
-    success: '#059669',
+const dict = {
+  English: {
+    home: 'Home', explore: 'Explore', create: 'Create', reels: 'Reels', profile: 'Profile',
+    settings: 'Settings & Privacy', editProfile: 'Edit Profile', privateAcc: 'Private Account',
+    activity: 'Show Activity Status', darkMode: 'Dark Mode', likeNotif: 'Like Notifications',
+    commentNotif: 'Comment Notifications', language: 'Language', changePass: 'Change Password',
+    downloadData: 'Download My Data (JSON)', privacy: 'Privacy Policy & Terms',
+    guidelines: 'Community Guidelines', logout: 'Log Out', deactivate: 'Deactivate Account',
+    deleteAcc: 'Delete Account Permanently', newPost: 'New Post', publish: 'Publish Post',
+    messages: 'Messages', notifications: 'Notifications', noPosts: 'No posts yet.',
+    signIn: 'Sign In', createAcc: 'Create Account',
+    selectMedia: 'Select Media', next: 'Next', sharePost: 'Share', editPost: 'Edit Post',
+    captionPlaceholder: 'Write a caption... Use @mentions and #hashtags',
+    tagPeople: 'Tag People', addLocation: 'Add Location', collaborators: 'Invite Collaborators',
+    audience: 'Audience', advancedSettings: 'Advanced Settings',
+    saveDraft: 'Save Draft', discardDraft: 'Discard',
   },
-  dark: {
-    text: '#F9FAFB',
-    background: '#0F0F13',
-    card: '#1A1A22',
-    surface: '#23232E',
-    input: '#23232E',
-    border: '#2E2E3A',
-    muted: '#9CA3AF',
-    tint: BRAND,
-    onBrand: BRAND_TEXT,
-    accentText: BRAND,
-    danger: '#EF4444',
-    success: '#10B981',
+  Hindi: {
+    home: 'होम', explore: 'खोजें', create: 'बनाएं', reels: 'रील्स', profile: 'प्रोफ़ाइल',
+    settings: 'सेटिंग्स और प्राइवेसी', editProfile: 'प्रोफ़ाइल बदलें', privateAcc: 'प्राइवेट अकाउंट',
+    activity: 'एक्टिविटी स्टेटस दिखाएं', darkMode: 'डार्क मोड', likeNotif: 'लाइक नोटिफिकेशन',
+    commentNotif: 'कमेंट नोटिफिकेशन', language: 'भाषा', changePass: 'पासवर्ड बदलें',
+    downloadData: 'मेरा डेटा डाउनलोड करें', privacy: 'प्राइवेसी पॉलिसी और नियम',
+    guidelines: 'कम्युनिटी गाइडलाइंस', logout: 'लॉग आउट', deactivate: 'अकाउंट बंद करें',
+    deleteAcc: 'अकाउंट हमेशा के लिए हटाएं', newPost: 'नई पोस्ट', publish: 'पोस्ट शेयर करें',
+    messages: 'मैसेज', notifications: 'नोटिफिकेशन', noPosts: 'अभी कोई पोस्ट नहीं है।',
+    signIn: 'साइन इन', createAcc: 'नया अकाउंट बनाएं',
+    selectMedia: 'मीडिया चुनें', next: 'आगे', sharePost: 'शेयर करें', editPost: 'पोस्ट एडिट करें',
+    captionPlaceholder: 'कैप्शन लिखें... @mentions और #hashtags का उपयोग करें',
+    tagPeople: 'लोगों को टैग करें', addLocation: 'लोकेशन जोड़ें', collaborators: 'कोलैबोरेटर जोड़ें',
+    audience: 'ऑडियंस', advancedSettings: 'एडवांस्ड सेटिंग्स',
+    saveDraft: 'ड्राफ्ट सेव करें', discardDraft: 'हटाएं',
+  },
+  Hinglish: {
+    home: 'Home', explore: 'Explore', create: 'Post Banao', reels: 'Reels', profile: 'Profile',
+    settings: 'Settings aur Privacy', editProfile: 'Profile Edit Karo', privateAcc: 'Private Account',
+    activity: 'Online Status Dikhao', darkMode: 'Dark Mode', likeNotif: 'Like Alerts',
+    commentNotif: 'Comment Alerts', language: 'Bhasha (Language)', changePass: 'Password Badlo',
+    downloadData: 'Apna Data Download Karo', privacy: 'Privacy Policy aur Rules',
+    guidelines: 'Community Guidelines', logout: 'Log Out', deactivate: 'Account Deactivate Karo',
+    deleteAcc: 'Account Hamesha Ke Liye Delete', newPost: 'Nayi Post', publish: 'Post Publish Karo',
+    messages: 'Messages', notifications: 'Notifications', noPosts: 'Abhi koi post nahin hai.',
+    signIn: 'Sign In Karo', createAcc: 'Naya Account Banao',
+    selectMedia: 'Media Chuno', next: 'Next', sharePost: 'Share Karo', editPost: 'Post Edit Karo',
+    captionPlaceholder: 'Caption likho... @mentions aur #hashtags use karo',
+    tagPeople: 'Logon Ko Tag Karo', addLocation: 'Location Add Karo', collaborators: 'Collaborators Invite Karo',
+    audience: 'Audience', advancedSettings: 'Advanced Settings',
+    saveDraft: 'Draft Save Karo', discardDraft: 'Discard Karo',
   },
 };
 
-export function getReadableAccent(hex: string | undefined, isDark: boolean): string {
-  const col = hex || BRAND;
-  if (!isDark && (col.toUpperCase() === '#D9FF36' || col.toUpperCase() === BRAND)) {
-    return Colors.light.accentText;
-  }
-  return col;
-}
+type LangCtx = { lang: Lang; setLang: (l: Lang) => void; t: typeof dict.English };
 
-type ThemeCtx = { isDark: boolean; toggleTheme: () => void; c: typeof Colors.light };
+const LangContext = createContext<LangCtx>({ lang: 'English', setLang: () => {}, t: dict.English });
 
-const ThemeContext = createContext<ThemeCtx>({
-  isDark: false,
-  toggleTheme: () => {},
-  c: Colors.light,
-});
-
-export function ThemeProvider({ children }: { children: React.ReactNode }) {
-  const [isDark, setIsDark] = useState(false);
+export function LangProvider({ children }: { children: React.ReactNode }) {
+  const [lang, setLangState] = useState<Lang>('English');
 
   useEffect(() => {
-    AsyncStorage.getItem('flevora_dark').then((v) => {
-      if (v === 'true') setIsDark(true);
+    AsyncStorage.getItem('flevora_lang').then((v) => {
+      if (v === 'English' || v === 'Hindi' || v === 'Hinglish') setLangState(v);
     });
   }, []);
 
-  const toggleTheme = () => {
-    setIsDark((prev) => {
-      const next = !prev;
-      AsyncStorage.setItem('flevora_dark', String(next));
-      return next;
-    });
+  const setLang = (l: Lang) => {
+    setLangState(l);
+    AsyncStorage.setItem('flevora_lang', l);
   };
 
-  return React.createElement(
-    ThemeContext.Provider,
-    { value: { isDark, toggleTheme, c: isDark ? Colors.dark : Colors.light } },
-    children
-  );
+  return React.createElement(LangContext.Provider, { value: { lang, setLang, t: dict[lang] } }, children);
 }
 
-export const useTheme = () => useContext(ThemeContext);
+export const useLang = () => useContext(LangContext);
