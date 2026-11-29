@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Image, Modal, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { collection, query, where, orderBy, onSnapshot, doc } from 'firebase/firestore';
+import { collection, query, where, orderBy, onSnapshot, doc, limit } from 'firebase/firestore';
 import { auth, db } from '../config';
 import { useTheme, BRAND, NEON } from './theme';
 import { FlevoraLogo } from './FlevoraLogo';
@@ -9,7 +9,10 @@ import { StoryCreatorModal } from './StoryCreatorModal';
 import { StoryViewerModal } from './StoryViewerModal';
 import { NotificationModal } from './NotificationModal';
 import { CreateMenuModal } from './ProfileModals';
-import { ReelsStudioModal } from './ReelsStudioModal';
+import { LiveSetupModal } from './LiveSetupModal';
+import { LiveDiscoveryModal } from './LiveDiscoveryModal';
+import { LiveViewerModal } from './LiveViewerModal';
+import { canUserAccessLive } from './liveSystem';
 import UploadScreen from '../app/upload';
 
 export { CommentModal } from './CommentModal';
@@ -18,14 +21,16 @@ export function FeedHeader() {
   const { c } = useTheme();
   const uid = auth.currentUser?.uid || '';
   const [me, setMe] = useState<any>(null);
-  const [allUsers, setAllUsers] = useState<any[]>([]);
   const [usersMap, setUsersMap] = useState<Record<string, any>>({});
   const [stories, setStories] = useState<any[]>([]);
+  const [activeLives, setActiveLives] = useState<any[]>([]);
   const [viewStories, setViewStories] = useState<any[] | null>(null);
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
-  const [postOpen, setPostOpen] = useState(false);
-  const [reelOpen, setReelOpen] = useState(false);
+  const [uploadMode, setUploadMode] = useState<'POST' | 'REEL' | 'STORY' | null>(null);
+  const [liveSetupOpen, setLiveSetupOpen] = useState(false);
+  const [liveDiscoveryOpen, setLiveDiscoveryOpen] = useState(false);
+  const [watchLiveId, setWatchLiveId] = useState<string | null>(null);
   const [notifOpen, setNotifOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
 
@@ -41,20 +46,19 @@ export function FeedHeader() {
     }, () => {});
     const u2 = onSnapshot(collection(db, 'users'), (snap) => {
       const m: Record<string, any> = {};
-      const list: any[] = [];
-      snap.docs.forEach((d) => {
-        const u = { id: d.id, ...d.data() };
-        m[d.id] = u;
-        list.push(u);
-      });
+      snap.docs.forEach((d) => { m[d.id] = { id: d.id, ...d.data() }; });
       setUsersMap(m);
-      setAllUsers(list);
       if (uid && m[uid]) setMe(m[uid]);
     }, () => {});
-    if (!uid) return () => { u1(); u2(); };
+    const uLive = onSnapshot(
+      query(collection(db, 'live_sessions'), where('status', '==', 'live'), limit(12)),
+      (snap) => setActiveLives(snap.docs.map((d) => ({ id: d.id, ...d.data() }))),
+      () => {}
+    );
+    if (!uid) return () => { u1(); u2(); uLive(); };
     const u3 = onSnapshot(query(collection(db, 'notifications'), where('toUid', '==', uid), where('read', '==', false)), (sn) => setUnreadCount(sn.size), () => {});
     const u4 = onSnapshot(doc(db, 'users', uid), (d) => { if (d.exists()) setMe({ id: d.id, ...d.data() }); }, () => {});
-    return () => { u1(); u2(); u3(); u4(); };
+    return () => { u1(); u2(); uLive(); u3(); u4(); };
   }, [uid]);
 
   const { myStories, otherGroups } = useMemo(() => {
@@ -67,21 +71,23 @@ export function FeedHeader() {
     return { myStories: mine, otherGroups: Object.values(map) };
   }, [stories, uid]);
 
+  const visibleLives = useMemo(
+    () => activeLives.filter((l) => l.hostUid !== uid && canUserAccessLive(l, usersMap[l.hostUid], me, uid).allowed),
+    [activeLives, usersMap, me, uid]
+  );
+
   const myDp = me?.photoUrl || me?.avatar || '';
   const hasMyStory = myStories.length > 0;
   const myRingColor = hasMyStory ? (myStories[0]?.closeFriendsOnly ? '#10B981' : NEON.magenta) : c.border;
-
-  const handleCreateSelect = (key: string) => {
-    if (key === 'post') setPostOpen(true);
-    else if (key === 'reel') setReelOpen(true);
-    else if (key === 'story') setCreatorOpen(true);
-  };
 
   return (
     <View style={{ backgroundColor: c.background }}>
       <View style={[s.topBar, { borderBottomColor: c.border }]}>
         <FlevoraLogo size={34} showText />
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 15 }}>
+          <TouchableOpacity onPress={() => setLiveDiscoveryOpen(true)} hitSlop={8}>
+            <Ionicons name="radio-outline" size={25} color={visibleLives.length > 0 ? '#EF4444' : c.text} />
+          </TouchableOpacity>
           <TouchableOpacity onPress={() => setMenuOpen(true)} hitSlop={8}>
             <Ionicons name="add-circle-outline" size={28} color={c.text} />
           </TouchableOpacity>
@@ -109,6 +115,20 @@ export function FeedHeader() {
           <Text style={[s.storyName, { color: c.text }]} numberOfLines={1}>Your story</Text>
         </View>
 
+        {visibleLives.map((lv) => {
+          const u = usersMap[lv.hostUid];
+          const dp = u?.photoUrl || u?.avatar || lv.hostAvatar || lv.coverUrl;
+          return (
+            <TouchableOpacity key={`live_${lv.id}`} style={s.storyItem} onPress={() => setWatchLiveId(lv.id)}>
+              <View style={[s.ring, { borderColor: '#EF4444' }]}>
+                {dp ? <Image source={{ uri: dp }} style={s.avatar} /> : <View style={[s.avatar, { backgroundColor: '#EF4444', justifyContent: 'center', alignItems: 'center' }]}><Ionicons name="radio" size={24} color="#fff" /></View>}
+              </View>
+              <View style={s.liveTag}><Text style={s.liveTagTxt}>LIVE</Text></View>
+              <Text style={[s.storyName, { color: c.text }]} numberOfLines={1}>@{lv.hostUsername}</Text>
+            </TouchableOpacity>
+          );
+        })}
+
         {otherGroups.map((grp) => {
           const first = grp[0];
           const u = usersMap[first.uid];
@@ -124,11 +144,23 @@ export function FeedHeader() {
         })}
       </ScrollView>
 
-      <CreateMenuModal visible={menuOpen} onClose={() => setMenuOpen(false)} c={c} onSelect={handleCreateSelect} />
-      <Modal visible={postOpen} animationType="slide" onRequestClose={() => setPostOpen(false)}>
-        <UploadScreen initialMode="POST" onClose={() => setPostOpen(false)} />
+      <CreateMenuModal
+        visible={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        c={c}
+        onSelect={(k: string) => {
+          const mode = k.toUpperCase();
+          if (mode === 'LIVE') setLiveSetupOpen(true);
+          else if (mode === 'STORY') setCreatorOpen(true);
+          else setUploadMode(mode as 'POST' | 'REEL');
+        }}
+      />
+      <Modal visible={!!uploadMode} animationType="slide" onRequestClose={() => setUploadMode(null)}>
+        <UploadScreen initialMode={uploadMode || 'POST'} onClose={() => setUploadMode(null)} />
       </Modal>
-      <ReelsStudioModal visible={reelOpen} uid={uid} me={me} allUsers={allUsers} onClose={() => setReelOpen(false)} />
+      <LiveSetupModal visible={liveSetupOpen} onClose={() => setLiveSetupOpen(false)} />
+      <LiveDiscoveryModal visible={liveDiscoveryOpen} onClose={() => setLiveDiscoveryOpen(false)} />
+      {watchLiveId && <LiveViewerModal visible={!!watchLiveId} liveId={watchLiveId} onClose={() => setWatchLiveId(null)} />}
       <StoryCreatorModal visible={creatorOpen} onClose={() => setCreatorOpen(false)} />
       <StoryViewerModal visible={!!viewStories} stories={viewStories || []} onClose={() => setViewStories(null)} onAddStory={() => { setViewStories(null); setCreatorOpen(true); }} />
       <NotificationModal visible={notifOpen} onClose={() => setNotifOpen(false)} />
@@ -145,5 +177,7 @@ const s = StyleSheet.create({
   ring: { width: 68, height: 68, borderRadius: 34, borderWidth: 2.5, justifyContent: 'center', alignItems: 'center', padding: 2 },
   avatar: { width: 60, height: 60, borderRadius: 30 },
   plusBadge: { position: 'absolute', right: 2, bottom: 18, width: 22, height: 22, borderRadius: 11, backgroundColor: NEON.pink, borderWidth: 2, justifyContent: 'center', alignItems: 'center' },
+  liveTag: { position: 'absolute', bottom: 16, backgroundColor: '#EF4444', paddingHorizontal: 6, paddingVertical: 1, borderRadius: 4 },
+  liveTagTxt: { color: '#fff', fontSize: 9, fontWeight: '900' },
   storyName: { fontSize: 11, fontWeight: '600', marginTop: 4 },
 });
