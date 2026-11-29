@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View, Text, Modal, TouchableOpacity, TextInput, Image, FlatList, ScrollView,
-  StyleSheet, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Share,
+  StyleSheet, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, Share, RefreshControl,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
@@ -13,9 +13,10 @@ import {
   checkUsernameAvailable, fetchUserStories,
   fetchUsersByIds, removeFollower, respondFollowRequest, uploadAvatarToCloudinary,
 } from './profileHelpers';
-import { toggleFollowUser } from './searchHelpers';
+import { isBlockedBetween, toggleFollowUser } from './searchHelpers';
 import { ProfessionalDashboardModal } from './ProfessionalDashboardModal';
 import { uploadCoverToCloudinary } from './profileCustomizationSystem';
+import { FlevoraConfirmSheet } from './FlevoraActionSheet';
 
 export function EditProfileModal({
   visible, user, uid, onClose, onOpenCustomize,
@@ -95,20 +96,20 @@ export function EditProfileModal({
           <TouchableOpacity onPress={onClose}><Text style={{ color: c.muted, fontSize: 15 }}>Cancel</Text></TouchableOpacity>
           <Text style={[styles.title, { color: c.text }]}>Edit Profile</Text>
           <TouchableOpacity onPress={handleSave} disabled={saving || uploadPct !== null}>
-            {saving ? <ActivityIndicator size="small" color={BRAND} /> : <Text style={{ color: BRAND, fontWeight: '800', fontSize: 15 }}>Save</Text>}
+            {saving ? <ActivityIndicator size="small" color={c.accentText} /> : <Text style={{ color: c.accentText, fontWeight: '800', fontSize: 15 }}>Save</Text>}
           </TouchableOpacity>
         </View>
         <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
           {onOpenCustomize && (
             <TouchableOpacity
               onPress={() => { onClose(); onOpenCustomize(); }}
-              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: `${BRAND}22`, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: BRAND }}
+              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: `${BRAND}22`, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: c.accentText }}
             >
               <View style={{ flex: 1 }}>
                 <Text style={{ color: c.text, fontWeight: '800', fontSize: 13 }}>Full Profile Customization</Text>
                 <Text style={{ color: c.muted, fontSize: 11 }}>Cover, Multiple Links, Theme, Layout, Grid & Pins</Text>
               </View>
-              <Ionicons name="color-palette-outline" size={20} color={BRAND} />
+              <Ionicons name="color-palette-outline" size={20} color={c.accentText} />
             </TouchableOpacity>
           )}
           <TouchableOpacity onPress={pickPhoto} style={{ alignItems: 'center', marginBottom: 6 }}>
@@ -117,7 +118,7 @@ export function EditProfileModal({
                 <Text style={{ color: BRAND_TEXT, fontSize: 28, fontWeight: '700' }}>{(username || 'U')[0].toUpperCase()}</Text>
               </View>
             )}
-            <Text style={{ color: BRAND, fontWeight: '700', marginTop: 8 }}>
+            <Text style={{ color: c.accentText, fontWeight: '700', marginTop: 8 }}>
               {uploadPct !== null ? `Uploading ${uploadPct}%...` : 'Change profile photo'}
             </Text>
           </TouchableOpacity>
@@ -147,6 +148,8 @@ export function EditProfileModal({
     </Modal>
   );
 }
+const FOLLOW_PAGE_SIZE = 25;
+
 export function FollowListModal({
   mode, ids, ownerUid, me, myUid, onClose,
 }: {
@@ -161,53 +164,112 @@ export function FollowListModal({
   const router = useRouter();
   const [users, setUsers] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [pageLimit, setPageLimit] = useState(FOLLOW_PAGE_SIZE);
   const [q, setQ] = useState('');
+  const [removeTarget, setRemoveTarget] = useState<any | null>(null);
+
+  const cleanIds = useMemo(() => (Array.isArray(ids) ? ids.filter(Boolean) : []), [ids]);
+
+  const loadList = useCallback(async (limitCount = FOLLOW_PAGE_SIZE) => {
+    if (!mode) return;
+    setErrorMsg(null);
+    if (cleanIds.length === 0) {
+      setUsers([]);
+      setLoading(false);
+      setRefreshing(false);
+      return;
+    }
+    try {
+      const slice = cleanIds.slice(0, limitCount);
+      const fetched = await fetchUsersByIds(slice);
+      setUsers(fetched);
+    } catch {
+      setErrorMsg('Could not load list. Pull to refresh.');
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [mode, cleanIds]);
 
   useEffect(() => {
     if (!mode) return;
+    setQ('');
+    setPageLimit(FOLLOW_PAGE_SIZE);
     setLoading(true);
-    fetchUsersByIds(ids).then(setUsers).finally(() => setLoading(false));
-  }, [mode, ids.join(',')]);
+    loadList(FOLLOW_PAGE_SIZE);
+  }, [mode, cleanIds.join(','), loadList]);
 
   if (!mode) return null;
   const isOwner = ownerUid === myUid;
+
   const filtered = users.filter((u) => {
+    if (isBlockedBetween(me, u, myUid)) return false;
+    if (['deleted', 'suspended', 'deactivated'].includes(u.status)) return false;
     const s = q.trim().toLowerCase();
     return !s || (u.username || '').toLowerCase().includes(s) || (u.fullName || '').toLowerCase().includes(s);
   });
+
+  const hasMore = cleanIds.length > pageLimit;
 
   return (
     <Modal visible={!!mode} animationType="slide" onRequestClose={onClose}>
       <View style={[styles.wrap, { backgroundColor: c.background }]}>
         <View style={[styles.header, { borderBottomColor: c.border }]}>
-          <TouchableOpacity onPress={onClose}><Ionicons name="arrow-back" size={24} color={c.text} /></TouchableOpacity>
-          <Text style={[styles.title, { color: c.text, textTransform: 'capitalize' }]}>{mode}</Text>
+          <TouchableOpacity onPress={onClose} hitSlop={8}><Ionicons name="arrow-back" size={24} color={c.text} /></TouchableOpacity>
+          <Text style={[styles.title, { color: c.text, textTransform: 'capitalize' }]}>
+            {mode} ({cleanIds.length})
+          </Text>
           <View style={{ width: 24 }} />
         </View>
         <TextInput
           style={[styles.searchIn, { backgroundColor: c.input, color: c.text }]}
-          placeholder="Search..."
+          placeholder={`Search ${mode}...`}
           placeholderTextColor={c.muted}
           value={q}
           onChangeText={setQ}
+          autoCapitalize="none"
         />
         {loading ? (
-          <ActivityIndicator style={{ marginTop: 30 }} color={BRAND} />
+          <ActivityIndicator style={{ marginTop: 30 }} color={c.accentText} />
+        ) : errorMsg ? (
+          <View style={{ alignItems: 'center', marginTop: 40 }}>
+            <Text style={{ color: c.muted, marginBottom: 10 }}>{errorMsg}</Text>
+            <TouchableOpacity onPress={() => { setLoading(true); loadList(pageLimit); }} style={[styles.smBtn, { backgroundColor: BRAND }]}>
+              <Text style={{ color: BRAND_TEXT, fontWeight: '800' }}>Retry</Text>
+            </TouchableOpacity>
+          </View>
         ) : (
           <FlatList
             data={filtered}
             keyExtractor={(u) => u.id}
-            ListEmptyComponent={<Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>No users here yet.</Text>}
+            refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadList(pageLimit); }} tintColor={c.accentText} />}
+            onEndReached={() => {
+              if (hasMore && !loading) {
+                const next = pageLimit + FOLLOW_PAGE_SIZE;
+                setPageLimit(next);
+                loadList(next);
+              }
+            }}
+            onEndReachedThreshold={0.4}
+            ListEmptyComponent={
+              <Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>
+                {q.trim() ? `No ${mode} match "${q.trim()}".` : `No ${mode} yet.`}
+              </Text>
+            }
             renderItem={({ item }) => {
               const iFollow = Array.isArray(me?.following) && me.following.includes(item.id);
               const followsMe = Array.isArray(me?.followers) && me.followers.includes(item.id);
+              const isReq = Array.isArray(item.followRequests) && item.followRequests.includes(myUid);
               const isFriend = iFollow && followsMe;
+              const btnLabel = iFollow ? 'Following' : isReq ? 'Requested' : followsMe ? 'Follow Back' : 'Follow';
               return (
                 <TouchableOpacity
                   style={[styles.row, { borderBottomColor: c.border }]}
                   onPress={() => { onClose(); router.navigate(`/user/${item.id}` as any); }}
                 >
-                  {item.avatar ? <Image source={{ uri: item.avatar }} style={styles.rowAv} /> : (
+                  {item.avatar || item.photoUrl ? <Image source={{ uri: item.avatar || item.photoUrl }} style={styles.rowAv} /> : (
                     <View style={[styles.rowAv, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}>
                       <Text style={{ color: BRAND_TEXT, fontWeight: '700' }}>{(item.username || 'U')[0].toUpperCase()}</Text>
                     </View>
@@ -233,12 +295,12 @@ export function FollowListModal({
                       </TouchableOpacity>
                     </View>
                   ) : mode === 'followers' && isOwner ? (
-                    <TouchableOpacity onPress={() => removeFollower(myUid, item.id)} style={[styles.smBtn, { backgroundColor: c.input }]}>
+                    <TouchableOpacity onPress={() => setRemoveTarget(item)} style={[styles.smBtn, { backgroundColor: c.input }]}>
                       <Text style={{ color: c.text, fontWeight: '700', fontSize: 12 }}>Remove</Text>
                     </TouchableOpacity>
                   ) : item.id !== myUid ? (
-                    <TouchableOpacity onPress={() => toggleFollowUser(item, me, myUid)} style={[styles.smBtn, { backgroundColor: iFollow ? c.input : BRAND }]}>
-                      <Text style={{ color: iFollow ? c.text : BRAND_TEXT, fontWeight: '700', fontSize: 12 }}>{iFollow ? 'Following' : 'Follow'}</Text>
+                    <TouchableOpacity onPress={() => toggleFollowUser(item, me, myUid)} style={[styles.smBtn, { backgroundColor: iFollow || isReq ? c.input : BRAND }]}>
+                      <Text style={{ color: iFollow || isReq ? c.text : BRAND_TEXT, fontWeight: '700', fontSize: 12 }}>{btnLabel}</Text>
                     </TouchableOpacity>
                   ) : null}
                 </TouchableOpacity>
@@ -246,6 +308,20 @@ export function FollowListModal({
             }}
           />
         )}
+
+        <FlevoraConfirmSheet
+          visible={!!removeTarget}
+          title={`Remove @${removeTarget?.username}?`}
+          message="They will no longer follow you or see your private posts."
+          confirmLabel="Remove"
+          onConfirm={() => {
+            if (removeTarget) {
+              removeFollower(myUid, removeTarget.id);
+              setUsers((p) => p.filter((x) => x.id !== removeTarget.id));
+            }
+          }}
+          onClose={() => setRemoveTarget(null)}
+        />
       </View>
     </Modal>
   );
@@ -312,7 +388,7 @@ export function HighlightModal({
         <View style={[styles.header, { borderBottomColor: c.border }]}>
           <TouchableOpacity onPress={onClose}><Ionicons name="close" size={24} color={c.text} /></TouchableOpacity>
           <Text style={[styles.title, { color: c.text }]}>{activeHighlight ? 'Edit Highlight' : 'New Highlight'}</Text>
-          <TouchableOpacity onPress={saveHighlight}><Text style={{ color: BRAND, fontWeight: '800' }}>Save</Text></TouchableOpacity>
+          <TouchableOpacity onPress={saveHighlight}><Text style={{ color: c.accentText, fontWeight: '800' }}>Save</Text></TouchableOpacity>
         </View>
         <View style={{ padding: 14, gap: 10 }}>
           <TextInput
@@ -328,7 +404,7 @@ export function HighlightModal({
             </TouchableOpacity>
             {activeHighlight && (
               <TouchableOpacity onPress={deleteHighlight}>
-                <Text style={{ color: '#EF4444', fontWeight: '700' }}>Delete Highlight</Text>
+                <Text style={{ color: c.danger, fontWeight: '700' }}>Delete Highlight</Text>
               </TouchableOpacity>
             )}
           </View>
