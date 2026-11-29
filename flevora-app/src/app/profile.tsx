@@ -7,7 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { collection, doc, onSnapshot, deleteDoc, query, where, QueryDocumentSnapshot, DocumentData } from 'firebase/firestore';
 import { auth, db } from '../config';
-import { useTheme, BRAND, BRAND_TEXT } from '../constants/theme';
+import { useTheme, BRAND, BRAND_TEXT, getReadableAccent } from '../constants/theme';
 import { ExplorePostModal } from '../constants/ExplorePostModal';
 import { getThumbUrl } from '../constants/searchHelpers';
 import { fetchPostsByIds, fetchTaggedPostsPage, fetchUserPostsPage } from '../constants/profileHelpers';
@@ -15,7 +15,11 @@ import { fetchUserRepostsPage } from '../constants/repostSystem';
 import { EditProfileModal, FollowListModal, HighlightModal, ProfessionalModal, shareProfileLink } from '../constants/ProfileSubModals';
 import { ProfileSettingsModal } from '../constants/ProfileSettingsModal';
 import { ProfileCustomizationModal } from '../constants/ProfileCustomizationModal';
-import { buildCustomizedGridList, getProfileAppearance, ProfileLinkItem } from '../constants/profileCustomizationSystem';
+import {
+  buildCustomizedGridList, getProfileAppearance, ProfileLinkItem,
+  toggleHideGridItem, togglePinPostOnProfile,
+} from '../constants/profileCustomizationSystem';
+import { FlevoraActionSheet, FlevoraConfirmSheet } from '../constants/FlevoraActionSheet';
 import { SavedLibraryView } from '../constants/SaveModals';
 import { NoteModal, NoteDetailModal, canSeeNote } from '../constants/NoteModal';
 import { BroadcastRoomModal } from '../constants/BroadcastRoomModal';
@@ -26,7 +30,7 @@ const SCREEN_W = Dimensions.get('window').width;
 
 export default function ProfileScreen() {
   const router = useRouter();
-  const { c } = useTheme();
+  const { c, isDark } = useTheme();
   const uid = auth.currentUser?.uid || '';
 
   const [user, setUser] = useState<any>(null);
@@ -56,6 +60,8 @@ export default function ProfileScreen() {
   const [followMode, setFollowMode] = useState<'followers' | 'following' | 'requests' | 'friends' | null>(null);
   const [hlModal, setHlModal] = useState<{ open: boolean; item: any | null }>({ open: false, item: null });
   const [selectedPost, setSelectedPost] = useState<any | null>(null);
+  const [gridMenuPost, setGridMenuPost] = useState<any | null>(null);
+  const [deleteTargetPost, setDeleteTargetPost] = useState<any | null>(null);
 
   useEffect(() => {
     if (!uid) return;
@@ -104,15 +110,9 @@ export default function ProfileScreen() {
     setPostsHasMore(pPage.hasMore);
   };
 
-  const deletePost = (postId: string) => {
-    Alert.alert('Delete Post', 'Remove this post permanently?', [
-      { text: 'Cancel', style: 'cancel' },
-      { text: 'Delete', style: 'destructive', onPress: async () => { await deleteDoc(doc(db, 'posts', postId)); setMyPosts((p) => p.filter((x) => x.id !== postId)); } },
-    ]);
-  };
-
   const appearance = getProfileAppearance(user);
   const accent = appearance.accentColor || BRAND;
+  const accentText = getReadableAccent(accent, isDark);
   const cols = appearance.gridColumns || 3;
   const cellW = (SCREEN_W - 4) / cols;
   const textFont = appearance.textStyle === 'mono' ? 'monospace' : appearance.textStyle === 'editorial' ? 'serif' : undefined;
@@ -137,6 +137,7 @@ export default function ProfileScreen() {
     : [];
   const activeNote = canSeeNote(myNote, uid, uid, user, user) ? myNote : null;
   const isPro = user?.isProfessional || user?.accountType === 'creator' || user?.accountType === 'business';
+  const pinnedIds: string[] = Array.isArray(user?.pinnedPostIds) ? user.pinnedPostIds : [];
     return (
     <View style={[styles.container, { backgroundColor: c.background }]}>
       <View style={styles.topBar}>
@@ -146,7 +147,7 @@ export default function ProfileScreen() {
           {(user?.isVerified || user?.verified) && <Ionicons name="checkmark-circle" size={16} color="#3B82F6" />}
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 15 }}>
-          <TouchableOpacity onPress={() => setCustomOpen(true)}><Ionicons name="color-palette-outline" size={23} color={accent} /></TouchableOpacity>
+          <TouchableOpacity onPress={() => setCustomOpen(true)}><Ionicons name="color-palette-outline" size={23} color={accentText} /></TouchableOpacity>
           <TouchableOpacity onPress={() => setCreateOpen(true)}><Ionicons name="add-circle-outline" size={26} color={c.text} /></TouchableOpacity>
           <TouchableOpacity onPress={() => setSettingsOpen(true)}><Ionicons name="menu-outline" size={28} color={c.text} /></TouchableOpacity>
         </View>
@@ -159,7 +160,7 @@ export default function ProfileScreen() {
         keyExtractor={(item) => item.id}
         onEndReached={loadMorePosts}
         onEndReachedThreshold={0.4}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadData(); }} tintColor={accent} />}
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadData(); }} tintColor={accentText} />}
         ListHeaderComponent={
           <View style={{ paddingHorizontal: 14 }}>
             {user?.showCover !== false && !!user?.coverUrl && (
@@ -183,9 +184,9 @@ export default function ProfileScreen() {
               </View>
               <View style={styles.statsRow}>
                 <View style={styles.stat}><Text style={[styles.statNum, { color: c.text }]}>{myPosts.length}</Text><Text style={{ color: c.muted, fontSize: 12 }}>Posts</Text></View>
-                <TouchableOpacity style={styles.stat} onPress={() => setFollowMode('followers')}><Text style={[styles.statNum, { color: c.text }]}>{user?.followers?.length || 0}</Text><Text style={{ color: c.muted, fontSize: 12 }}>Followers</Text></TouchableOpacity>
-                <TouchableOpacity style={styles.stat} onPress={() => setFollowMode('following')}><Text style={[styles.statNum, { color: c.text }]}>{user?.following?.length || 0}</Text><Text style={{ color: c.muted, fontSize: 12 }}>Following</Text></TouchableOpacity>
-                <TouchableOpacity style={styles.stat} onPress={() => setFollowMode('friends')}><Text style={[styles.statNum, { color: c.text }]}>{friendIds.length}</Text><Text style={{ color: c.muted, fontSize: 12 }}>Friends</Text></TouchableOpacity>
+                <TouchableOpacity style={styles.stat} hitSlop={8} onPress={() => setFollowMode('followers')}><Text style={[styles.statNum, { color: c.text }]}>{user?.followers?.length || 0}</Text><Text style={{ color: c.muted, fontSize: 12 }}>Followers</Text></TouchableOpacity>
+                <TouchableOpacity style={styles.stat} hitSlop={8} onPress={() => setFollowMode('following')}><Text style={[styles.statNum, { color: c.text }]}>{user?.following?.length || 0}</Text><Text style={{ color: c.muted, fontSize: 12 }}>Following</Text></TouchableOpacity>
+                <TouchableOpacity style={styles.stat} hitSlop={8} onPress={() => setFollowMode('friends')}><Text style={[styles.statNum, { color: accentText }]}>{friendIds.length}</Text><Text style={{ color: c.muted, fontSize: 12 }}>Friends</Text></TouchableOpacity>
               </View>
             </View>
 
@@ -194,7 +195,7 @@ export default function ProfileScreen() {
               {user?.showPronouns !== false && !!user?.pronouns && <Text style={{ color: c.muted, fontSize: 12 }}>{user.pronouns}</Text>}
             </View>
             {!!user?.category && user?.showCategoryOnProfile !== false && (
-              <Text style={{ color: accent, fontSize: 12, fontWeight: '600' }}>{user.category}</Text>
+              <Text style={{ color: accentText, fontSize: 12, fontWeight: '700' }}>{user.category}</Text>
             )}
             {user?.showBio !== false && !!user?.bio && (
               <Text style={{ color: c.text, marginTop: 2, fontFamily: textFont }}>{user.bio}</Text>
@@ -204,11 +205,11 @@ export default function ProfileScreen() {
             )}
             {visibleLinks.length > 0 ? visibleLinks.map((lnk) => (
               <TouchableOpacity key={lnk.id} onPress={() => Linking.openURL(lnk.url)}>
-                <Text style={{ color: accent, marginTop: 3, fontWeight: '600', fontSize: 13 }}>🔗 {lnk.title}</Text>
+                <Text style={{ color: accentText, marginTop: 3, fontWeight: '700', fontSize: 13 }}>🔗 {lnk.title}</Text>
               </TouchableOpacity>
             )) : user?.showLinks !== false && !!user?.website ? (
               <TouchableOpacity onPress={() => Linking.openURL(user.website.startsWith('http') ? user.website : `https://${user.website}`)}>
-                <Text style={{ color: accent, marginTop: 2 }}>{user.website}</Text>
+                <Text style={{ color: accentText, marginTop: 2, fontWeight: '600' }}>{user.website}</Text>
               </TouchableOpacity>
             ) : null}
             {!!user?.showContact && (!!user?.contactEmail || !!user?.contactPhone) && (
@@ -229,7 +230,7 @@ export default function ProfileScreen() {
                   {isPro ? 'View analytics, insights, drafts & creator tools' : 'Unlock Creator/Business analytics & insights'}
                 </Text>
               </View>
-              <Ionicons name="bar-chart" size={18} color={accent} />
+              <Ionicons name="bar-chart" size={18} color={accentText} />
             </TouchableOpacity>
 
             <View style={styles.btnRow}>
@@ -247,12 +248,12 @@ export default function ProfileScreen() {
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10 }}>
               <TouchableOpacity onPress={() => (myChannels[0] ? setActiveCh(myChannels[0]) : setHubOpen(true))} style={[styles.colBar, { flex: 1, marginVertical: 0, backgroundColor: c.input }]}>
                 <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                  <Ionicons name="megaphone-outline" size={17} color={accent} />
+                  <Ionicons name="megaphone-outline" size={17} color={accentText} />
                   <Text style={{ color: c.text, fontWeight: '700', fontSize: 13 }} numberOfLines={1}>
                     {myChannels[0] ? `${myChannels[0].name} (${myChannels.length})` : 'Broadcast Channels'}
                   </Text>
                 </View>
-                <Text style={{ color: accent, fontWeight: '800', fontSize: 12 }}>{myChannels[0] ? 'Open' : 'Create'}</Text>
+                <Text style={{ color: accentText, fontWeight: '800', fontSize: 12 }}>{myChannels[0] ? 'Open' : 'Create'}</Text>
               </TouchableOpacity>
               {myChannels.length > 0 && (
                 <TouchableOpacity onPress={() => setHubOpen(true)} style={{ backgroundColor: c.input, padding: 10, borderRadius: 10 }}>
@@ -286,7 +287,7 @@ export default function ProfileScreen() {
               ] as const)
                 .filter((t) => t.k === 'saved' || appearance.visibleTabs.includes(t.k))
                 .map((t) => (
-                  <TouchableOpacity key={t.k} onPress={() => setTab(t.k)} style={[styles.tabBtn, tab === t.k && { borderBottomColor: accent, borderBottomWidth: 2 }]}>
+                  <TouchableOpacity key={t.k} onPress={() => setTab(t.k)} style={[styles.tabBtn, tab === t.k && { borderBottomColor: accentText, borderBottomWidth: 2 }]}>
                     <Ionicons name={t.icon} size={22} color={tab === t.k ? c.text : c.muted} />
                   </TouchableOpacity>
                 ))}
@@ -301,15 +302,60 @@ export default function ProfileScreen() {
             )}
           </View>
         }
-        ListEmptyComponent={loading ? <ActivityIndicator style={{ marginTop: 30 }} color={accent} /> : <Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>Nothing here yet.</Text>}
+        ListEmptyComponent={loading ? <ActivityIndicator style={{ marginTop: 30 }} color={accentText} /> : <Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>Nothing here yet.</Text>}
         renderItem={({ item }) => (
-          <TouchableOpacity onPress={() => setSelectedPost(item)} onLongPress={() => item.uid === uid && deletePost(item.id)} style={{ margin: 0.6 }}>
+          <TouchableOpacity onPress={() => setSelectedPost(item)} onLongPress={() => item.uid === uid && setGridMenuPost(item)} style={{ margin: 0.6 }}>
             <Image source={{ uri: getThumbUrl(item) }} style={{ width: cellW, height: cellW }} />
             {item._isPinned && <Ionicons name="pin" size={15} color={accent} style={{ position: 'absolute', top: 6, left: 6 }} />}
             {item.mediaType === 'video' && <Ionicons name="play" size={16} color="#fff" style={styles.badge} />}
             {Array.isArray(item.media) && item.media.length > 1 && <Ionicons name="copy" size={14} color="#fff" style={styles.badge} />}
           </TouchableOpacity>
         )}
+      />
+
+      <FlevoraActionSheet
+        visible={!!gridMenuPost}
+        title={gridMenuPost?.caption || 'Manage Post'}
+        items={gridMenuPost ? [
+          {
+            key: 'pin',
+            label: pinnedIds.includes(gridMenuPost.id) ? 'Unpin from Profile' : 'Pin to Profile',
+            icon: 'pin-outline',
+            onPress: async () => {
+              const res = await togglePinPostOnProfile(uid, gridMenuPost.id, pinnedIds);
+              if (!res.ok) Alert.alert('Pin Limit', res.error || 'Limit reached');
+            },
+          },
+          {
+            key: 'hide',
+            label: 'Hide from Profile Grid',
+            icon: 'eye-off-outline',
+            onPress: () => toggleHideGridItem(uid, gridMenuPost.id, true),
+          },
+          {
+            key: 'del',
+            label: 'Delete Post',
+            icon: 'trash-outline',
+            destructive: true,
+            dividerBefore: true,
+            onPress: () => setDeleteTargetPost(gridMenuPost),
+          },
+        ] : []}
+        onClose={() => setGridMenuPost(null)}
+      />
+
+      <FlevoraConfirmSheet
+        visible={!!deleteTargetPost}
+        title="Delete Post?"
+        message="This post will be permanently deleted from your profile and feed."
+        confirmLabel="Delete"
+        onConfirm={async () => {
+          if (deleteTargetPost) {
+            await deleteDoc(doc(db, 'posts', deleteTargetPost.id));
+            setMyPosts((p) => p.filter((x) => x.id !== deleteTargetPost.id));
+          }
+        }}
+        onClose={() => setDeleteTargetPost(null)}
       />
 
       <EditProfileModal visible={editOpen} user={user} uid={uid} onClose={() => setEditOpen(false)} onOpenCustomize={() => setCustomOpen(true)} />
@@ -354,7 +400,7 @@ const styles = StyleSheet.create({
   noteChip: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 8, paddingVertical: 3, marginBottom: -8, zIndex: 5, maxWidth: 92 },
   avatar: { width: 82, height: 82, borderRadius: 41 },
   statsRow: { flex: 1, flexDirection: 'row', justifyContent: 'space-around' },
-  stat: { alignItems: 'center' },
+  stat: { alignItems: 'center', paddingVertical: 4, paddingHorizontal: 6 },
   statNum: { fontSize: 17, fontWeight: '800' },
   fullName: { fontSize: 14, fontWeight: '700' },
   proBanner: { flexDirection: 'row', alignItems: 'center', padding: 11, borderRadius: 12, borderWidth: 1, marginTop: 10 },
@@ -366,4 +412,3 @@ const styles = StyleSheet.create({
   colBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 11, borderRadius: 10, marginVertical: 8 },
   badge: { position: 'absolute', top: 6, right: 6 },
 });
-                                                               
