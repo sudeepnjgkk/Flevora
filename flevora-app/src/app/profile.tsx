@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   View, Text, Image, TouchableOpacity, FlatList, Modal, StyleSheet, Alert,
   Linking, Dimensions, ActivityIndicator, ScrollView, RefreshControl,
@@ -19,6 +19,8 @@ import { NoteModal, NoteDetailModal, canSeeNote } from '../constants/NoteModal';
 import { BroadcastRoomModal } from '../constants/BroadcastRoomModal';
 import { BroadcastChannelsHub } from '../constants/BroadcastChannelsHub';
 import { ArchivedReelsModal } from '../constants/ReelsPart2Modals';
+import { CloseFriendsModal } from '../constants/CloseFriendsModal';
+import { getMutualFriendIds } from '../constants/friendsSystem';
 import UploadScreen from './upload';
 
 const W = (Dimensions.get('window').width - 4) / 3;
@@ -50,9 +52,10 @@ export default function ProfileScreen() {
   const [proOpen, setProOpen] = useState(false);
   const [colsOpen, setColsOpen] = useState(false);
   const [archivedOpen, setArchivedOpen] = useState(false);
+  const [cfOpen, setCfOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteDetailOpen, setNoteDetailOpen] = useState(false);
-  const [followMode, setFollowMode] = useState<'followers' | 'following' | 'requests' | null>(null);
+  const [followMode, setFollowMode] = useState<'friends' | 'followers' | 'following' | 'requests' | null>(null);
   const [hlModal, setHlModal] = useState<{ open: boolean; item: any | null }>({ open: false, item: null });
   const [selectedPost, setSelectedPost] = useState<any | null>(null);
 
@@ -117,6 +120,8 @@ export default function ProfileScreen() {
     ]);
   };
 
+  const friendIds = useMemo(() => getMutualFriendIds(user, user), [user]);
+
   const displayList =
     tab === 'posts' ? myPosts.filter((p) => p.mediaType !== 'video') :
     tab === 'reels' ? myPosts.filter((p) => p.mediaType === 'video') :
@@ -124,6 +129,7 @@ export default function ProfileScreen() {
     tab === 'saved' ? savedPosts : taggedPosts;
 
   const followListIds =
+    followMode === 'friends' ? friendIds :
     followMode === 'followers' ? (user?.followers || []) :
     followMode === 'following' ? (user?.following || []) :
     (user?.followRequests || []);
@@ -139,6 +145,7 @@ export default function ProfileScreen() {
           {(user?.isVerified || user?.verified) && <Ionicons name="checkmark-circle" size={16} color="#3B82F6" />}
         </View>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 16 }}>
+          <TouchableOpacity onPress={() => setCfOpen(true)}><Ionicons name="star-outline" size={23} color="#10B981" /></TouchableOpacity>
           <TouchableOpacity onPress={() => setCreateOpen(true)}><Ionicons name="add-circle-outline" size={26} color={c.text} /></TouchableOpacity>
           <TouchableOpacity onPress={() => setSettingsOpen(true)}><Ionicons name="menu-outline" size={28} color={c.text} /></TouchableOpacity>
         </View>
@@ -169,9 +176,10 @@ export default function ProfileScreen() {
                 </TouchableOpacity>
               </View>
               <View style={styles.statsRow}>
-                <View style={styles.stat}><Text style={[styles.statNum, { color: c.text }]}>{myPosts.length}</Text><Text style={{ color: c.muted, fontSize: 12 }}>Posts</Text></View>
-                <TouchableOpacity style={styles.stat} onPress={() => setFollowMode('followers')}><Text style={[styles.statNum, { color: c.text }]}>{user?.followers?.length || 0}</Text><Text style={{ color: c.muted, fontSize: 12 }}>Followers</Text></TouchableOpacity>
-                <TouchableOpacity style={styles.stat} onPress={() => setFollowMode('following')}><Text style={[styles.statNum, { color: c.text }]}>{user?.following?.length || 0}</Text><Text style={{ color: c.muted, fontSize: 12 }}>Following</Text></TouchableOpacity>
+                <View style={styles.stat}><Text style={[styles.statNum, { color: c.text }]}>{myPosts.length}</Text><Text style={{ color: c.muted, fontSize: 11 }}>Posts</Text></View>
+                <TouchableOpacity style={styles.stat} onPress={() => setFollowMode('followers')}><Text style={[styles.statNum, { color: c.text }]}>{user?.followers?.length || 0}</Text><Text style={{ color: c.muted, fontSize: 11 }}>Followers</Text></TouchableOpacity>
+                <TouchableOpacity style={styles.stat} onPress={() => setFollowMode('following')}><Text style={[styles.statNum, { color: c.text }]}>{user?.following?.length || 0}</Text><Text style={{ color: c.muted, fontSize: 11 }}>Following</Text></TouchableOpacity>
+                <TouchableOpacity style={styles.stat} onPress={() => setFollowMode('friends')}><Text style={[styles.statNum, { color: BRAND }]}>{friendIds.length}</Text><Text style={{ color: c.muted, fontSize: 11 }}>Friends</Text></TouchableOpacity>
               </View>
             </View>
 
@@ -291,6 +299,7 @@ export default function ProfileScreen() {
       <BroadcastRoomModal visible={!!activeCh} channel={activeCh} myUid={uid} me={user} onClose={() => setActiveCh(null)} />
       <BroadcastChannelsHub visible={hubOpen} myUid={uid} me={user} onClose={() => setHubOpen(false)} />
       <ArchivedReelsModal visible={archivedOpen} uid={uid} onClose={() => { setArchivedOpen(false); loadData(); }} />
+      <CloseFriendsModal visible={cfOpen} myUid={uid} me={user} onClose={() => setCfOpen(false)} />
       <Modal visible={colsOpen} animationType="slide" onRequestClose={() => setColsOpen(false)}>
         <View style={[styles.container, { backgroundColor: c.background }]}>
           <View style={[styles.topBar, { borderBottomWidth: 0.5, borderBottomColor: c.border }]}>
@@ -329,4 +338,4 @@ const styles = StyleSheet.create({
   badge: { position: 'absolute', top: 6, right: 6 },
   playBadge: { position: 'absolute', bottom: 6, left: 6, flexDirection: 'row', alignItems: 'center', gap: 3, backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 5, paddingVertical: 2, borderRadius: 6 },
 });
-  
+      
