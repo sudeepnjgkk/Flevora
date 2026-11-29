@@ -9,13 +9,19 @@
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "Flevora uses your camera for Live video streaming, Stories, Posts, and Reels.",
+        "NSMicrophoneUsageDescription": "Flevora uses your microphone for Live audio streaming and video recording."
+      }
     },
     "android": {
       "package": "com.sudeep098.flevoraapp",
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
-        "android.permission.POST_NOTIFICATIONS"
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.CAMERA",
+        "android.permission.RECORD_AUDIO"
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/1000197996-rounded-433-433-433-433px.png",
@@ -30,6 +36,14 @@
     },
     "plugins": [
       "expo-router",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow Flevora to access your camera for Live streaming.",
+          "microphonePermission": "Allow Flevora to access your microphone for Live audio.",
+          "recordAudioAndroid": true
+        }
+      ],
       [
         "expo-notifications",
         {
