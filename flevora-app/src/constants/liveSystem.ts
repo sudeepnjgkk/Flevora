@@ -4,7 +4,9 @@ import {
 } from 'firebase/firestore';
 import { db } from '../config';
 import { StreamQuality } from './liveProvider';
-import { CLOUD_NAME, UPLOAD_PRESET } from './upload';
+
+const CLOUD_NAME = 'faqfo0lu';
+const UPLOAD_PRESET = 'flevora_upload';
 
 export type LiveAudience = 'public' | 'followers' | 'restricted';
 export type LiveStatus = 'live' | 'ended' | 'expired';
