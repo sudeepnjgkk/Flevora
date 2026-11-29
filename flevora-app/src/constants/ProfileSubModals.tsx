@@ -15,11 +15,12 @@ import {
 } from './profileHelpers';
 import { toggleFollowUser } from './searchHelpers';
 import { ProfessionalDashboardModal } from './ProfessionalDashboardModal';
+import { uploadCoverToCloudinary } from './profileCustomizationSystem';
 
 export function EditProfileModal({
-  visible, user, uid, onClose,
+  visible, user, uid, onClose, onOpenCustomize,
 }: {
-  visible: boolean; user: any; uid: string; onClose: () => void;
+  visible: boolean; user: any; uid: string; onClose: () => void; onOpenCustomize?: () => void;
 }) {
   const { c } = useTheme();
   const [fullName, setFullName] = useState('');
@@ -77,6 +78,7 @@ export function EditProfileModal({
         website: website.trim(),
         category: category.trim(),
         avatar,
+        photoUrl: avatar,
       });
       onClose();
     } catch {
@@ -97,6 +99,18 @@ export function EditProfileModal({
           </TouchableOpacity>
         </View>
         <ScrollView contentContainerStyle={{ padding: 16, gap: 12 }}>
+          {onOpenCustomize && (
+            <TouchableOpacity
+              onPress={() => { onClose(); onOpenCustomize(); }}
+              style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', backgroundColor: `${BRAND}22`, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: BRAND }}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={{ color: c.text, fontWeight: '800', fontSize: 13 }}>Full Profile Customization</Text>
+                <Text style={{ color: c.muted, fontSize: 11 }}>Cover, Multiple Links, Theme, Layout, Grid & Pins</Text>
+              </View>
+              <Ionicons name="color-palette-outline" size={20} color={BRAND} />
+            </TouchableOpacity>
+          )}
           <TouchableOpacity onPress={pickPhoto} style={{ alignItems: 'center', marginBottom: 6 }}>
             {avatar ? <Image source={{ uri: avatar }} style={styles.editAv} /> : (
               <View style={[styles.editAv, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}>
@@ -245,23 +259,37 @@ export function HighlightModal({
   const { c } = useTheme();
   const [stories, setStories] = useState<any[]>([]);
   const [name, setName] = useState('');
+  const [customCover, setCustomCover] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   useEffect(() => {
     if (!visible || !uid) return;
-    fetchUserStories(uid).then(setStories);
+    fetchUserStories(uid).then((all) => setStories(all.filter((s: any) => !s.closeFriendsOnly)));
     if (activeHighlight) {
       setName(activeHighlight.title || '');
+      setCustomCover(activeHighlight.cover || '');
       setSelectedIds(activeHighlight.storyIds || []);
     } else {
       setName('');
+      setCustomCover('');
       setSelectedIds([]);
     }
   }, [visible, uid, activeHighlight]);
 
+  const pickCustomCover = async () => {
+    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [1, 1], quality: 0.75 });
+    if (res.canceled || !res.assets[0]) return;
+    try {
+      const url = await uploadCoverToCloudinary(res.assets[0].uri, uid, () => {});
+      setCustomCover(url);
+    } catch {
+      Alert.alert('Upload Failed', 'Could not upload highlight cover.');
+    }
+  };
+
   const saveHighlight = async () => {
     if (!name.trim() || selectedIds.length === 0) return Alert.alert('Missing Info', 'Enter a name and pick at least 1 story.');
-    const cover = stories.find((s) => s.id === selectedIds[0])?.mediaUrl || '';
+    const cover = customCover || stories.find((s) => s.id === selectedIds[0])?.mediaUrl || '';
     const existing: any[] = Array.isArray(user?.highlights) ? user.highlights : [];
     const nextItem = { id: activeHighlight?.id || `hl_${Date.now()}`, title: name.trim(), cover, storyIds: selectedIds };
     const next = activeHighlight
@@ -294,17 +322,23 @@ export function HighlightModal({
             value={name}
             onChangeText={setName}
           />
-          {activeHighlight && (
-            <TouchableOpacity onPress={deleteHighlight} style={{ alignSelf: 'flex-end' }}>
-              <Text style={{ color: '#EF4444', fontWeight: '700' }}>Delete Highlight</Text>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <TouchableOpacity onPress={pickCustomCover} style={[styles.smBtn, { backgroundColor: c.input }]}>
+              <Text style={{ color: c.text, fontWeight: '700', fontSize: 12 }}>{customCover ? 'Change Cover' : 'Custom Cover'}</Text>
             </TouchableOpacity>
-          )}
+            {activeHighlight && (
+              <TouchableOpacity onPress={deleteHighlight}>
+                <Text style={{ color: '#EF4444', fontWeight: '700' }}>Delete Highlight</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+          <Text style={{ color: c.muted, fontSize: 11 }}>Close Friends-only stories are excluded to protect privacy.</Text>
         </View>
         <FlatList
           data={stories}
           numColumns={3}
           keyExtractor={(s) => s.id}
-          ListEmptyComponent={<Text style={{ color: c.muted, textAlign: 'center', marginTop: 30 }}>No stories found to add.</Text>}
+          ListEmptyComponent={<Text style={{ color: c.muted, textAlign: 'center', marginTop: 30 }}>No public stories found to add.</Text>}
           renderItem={({ item }) => {
             const picked = selectedIds.includes(item.id);
             return (
