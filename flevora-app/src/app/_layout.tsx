@@ -1,8 +1,9 @@
-import React, { useEffect, useState } from 'react';
-import { Tabs } from 'expo-router';
+import React, { useEffect, useRef, useState } from 'react';
+import { Tabs, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as WebBrowser from 'expo-web-browser';
 import * as Google from 'expo-auth-session/providers/google';
+import * as Notifications from 'expo-notifications';
 import { View, Image, StyleSheet, ActivityIndicator, Alert, AppState } from 'react-native';
 import {
   onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
@@ -13,10 +14,15 @@ import { auth, db } from '../config';
 import { ThemeProvider, useTheme, BRAND } from '../constants/theme';
 import { LangProvider } from '../constants/i18n';
 import { UploadManagerProvider } from '../constants/uploadManager';
-import { registerPushToken } from '../constants/push';
+import {
+  configureForegroundNotifications, resolvePushDestination, shouldShowPushRationale,
+  syncDevicePushToken, unregisterDevicePushToken,
+} from '../constants/push';
+import { PushPermissionModal } from '../constants/PushPermissionModal';
 import { ErrorBoundary } from '../constants/ErrorBoundary';
 import { AuthScreen } from '../constants/AuthScreen';
 
+configureForegroundNotifications();
 WebBrowser.maybeCompleteAuthSession();
 const GOOGLE_WEB_CLIENT_ID = '506028452820-ogmgf2cshvpsd1b0639aa9m95d81t3u8.apps.googleusercontent.com';
 const GOOGLE_ANDROID_CLIENT_ID = '506028452820-aklgfkfhk631nhctjg1crorgl8a31qkf.apps.googleusercontent.com';
@@ -31,6 +37,7 @@ const getFriendlyError = (code: string) => {
 };
 
 function AppContent() {
+  const router = useRouter();
   const { c } = useTheme();
   const [user, setUser] = useState<User | null>(null);
   const [avatar, setAvatar] = useState('');
@@ -40,6 +47,9 @@ function AppContent() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [username, setUsername] = useState('');
+  const [pushPromptOpen, setPushPromptOpen] = useState(false);
+  const prevUidRef = useRef<string>('');
+  const pendingRouteRef = useRef<string | null>(null);
 
   const [request, response, promptAsync] = Google.useIdTokenAuthRequest({
     androidClientId: GOOGLE_ANDROID_CLIENT_ID,
@@ -69,21 +79,53 @@ function AppContent() {
   }, [response]);
 
   useEffect(() => {
-    const unsub = onAuthStateChanged(auth, (u) => {
+    const unsub = onAuthStateChanged(auth, async (u) => {
+      const prevUid = prevUidRef.current;
+      if (prevUid && (!u || u.uid !== prevUid)) {
+        await unregisterDevicePushToken(prevUid);
+      }
+      prevUidRef.current = u?.uid || '';
       setUser(u);
       setLoading(false);
       if (u) {
         updateDoc(doc(db, 'users', u.uid), { isOnline: true, lastSeen: serverTimestamp() }).catch(() => {});
-        registerPushToken(u.uid);
+        syncDevicePushToken(u.uid, false);
+        shouldShowPushRationale().then((show) => { if (show) setPushPromptOpen(true); }).catch(() => {});
       }
     });
     const sub = AppState.addEventListener('change', (state) => {
       if (auth.currentUser) {
         updateDoc(doc(db, 'users', auth.currentUser.uid), { isOnline: state === 'active', lastSeen: serverTimestamp() }).catch(() => {});
+        if (state === 'active') syncDevicePushToken(auth.currentUser.uid, false);
       }
     });
-    return () => { unsub(); sub.remove(); };
+    const tokSub = Notifications.addPushTokenListener(() => {
+      if (auth.currentUser) syncDevicePushToken(auth.currentUser.uid, false);
+    });
+    return () => { unsub(); sub.remove(); tokSub.remove(); };
   }, []);
+
+  useEffect(() => {
+    Notifications.getLastNotificationResponseAsync().then((res) => {
+      const route = resolvePushDestination(res?.notification?.request?.content?.data as any);
+      if (route) pendingRouteRef.current = route;
+    }).catch(() => {});
+    const sub = Notifications.addNotificationResponseReceivedListener((res) => {
+      const route = resolvePushDestination(res?.notification?.request?.content?.data as any);
+      if (!route) return;
+      if (auth.currentUser) router.push(route as any);
+      else pendingRouteRef.current = route;
+    });
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
+    if (!loading && user && pendingRouteRef.current) {
+      const route = pendingRouteRef.current;
+      pendingRouteRef.current = null;
+      setTimeout(() => router.push(route as any), 250);
+    }
+  }, [loading, user]);
 
   useEffect(() => {
     if (!user) { setAvatar(''); return; }
@@ -164,32 +206,35 @@ function AppContent() {
   }
 
   return (
-    <Tabs
-      backBehavior="history"
-      screenOptions={{
-        headerShown: false, tabBarShowLabel: false, tabBarActiveTintColor: c.text, tabBarInactiveTintColor: c.muted,
-        tabBarStyle: { backgroundColor: c.background, borderTopColor: c.border, height: 56 },
-      }}
-    >
-      <Tabs.Screen name="index" options={{ tabBarIcon: ({ color, focused }) => <Ionicons name={focused ? 'home' : 'home-outline'} size={25} color={color as string} /> }} />
-      <Tabs.Screen name="reels" options={{ tabBarIcon: ({ color, focused }) => <Ionicons name={focused ? 'play-circle' : 'play-circle-outline'} size={26} color={color as string} /> }} />
-      <Tabs.Screen name="messages" options={{ tabBarIcon: ({ color, focused }) => <Ionicons name={focused ? 'paper-plane' : 'paper-plane-outline'} size={24} color={color as string} /> }} />
-      <Tabs.Screen name="explore" options={{ tabBarIcon: ({ color }) => <Ionicons name="search" size={25} color={color as string} /> }} />
-      <Tabs.Screen
-        name="profile"
-        options={{
-          tabBarIcon: ({ focused }) => avatar ? (
-            <Image source={{ uri: avatar }} style={[styles.tabAv, focused && { borderColor: c.text, borderWidth: 2 }]} />
-          ) : (
-            <Ionicons name={focused ? 'person-circle' : 'person-circle-outline'} size={27} color={focused ? c.text : c.muted} />
-          ),
+    <>
+      <Tabs
+        backBehavior="history"
+        screenOptions={{
+          headerShown: false, tabBarShowLabel: false, tabBarActiveTintColor: c.text, tabBarInactiveTintColor: c.muted,
+          tabBarStyle: { backgroundColor: c.background, borderTopColor: c.border, height: 56 },
         }}
-      />
-      <Tabs.Screen name="upload" options={{ href: null }} />
-      <Tabs.Screen name="user/[id]" options={{ href: null }} />
-      <Tabs.Screen name="notification" options={{ href: null }} />
-      <Tabs.Screen name="settings" options={{ href: null }} />
-    </Tabs>
+      >
+        <Tabs.Screen name="index" options={{ tabBarIcon: ({ color, focused }) => <Ionicons name={focused ? 'home' : 'home-outline'} size={25} color={color as string} /> }} />
+        <Tabs.Screen name="reels" options={{ tabBarIcon: ({ color, focused }) => <Ionicons name={focused ? 'play-circle' : 'play-circle-outline'} size={26} color={color as string} /> }} />
+        <Tabs.Screen name="messages" options={{ tabBarIcon: ({ color, focused }) => <Ionicons name={focused ? 'paper-plane' : 'paper-plane-outline'} size={24} color={color as string} /> }} />
+        <Tabs.Screen name="explore" options={{ tabBarIcon: ({ color }) => <Ionicons name="search" size={25} color={color as string} /> }} />
+        <Tabs.Screen
+          name="profile"
+          options={{
+            tabBarIcon: ({ focused }) => avatar ? (
+              <Image source={{ uri: avatar }} style={[styles.tabAv, focused && { borderColor: c.text, borderWidth: 2 }]} />
+            ) : (
+              <Ionicons name={focused ? 'person-circle' : 'person-circle-outline'} size={27} color={focused ? c.text : c.muted} />
+            ),
+          }}
+        />
+        <Tabs.Screen name="upload" options={{ href: null }} />
+        <Tabs.Screen name="user/[id]" options={{ href: null }} />
+        <Tabs.Screen name="notification" options={{ href: null }} />
+        <Tabs.Screen name="settings" options={{ href: null }} />
+      </Tabs>
+      <PushPermissionModal visible={pushPromptOpen} uid={user.uid} onClose={() => setPushPromptOpen(false)} />
+    </>
   );
 }
 
