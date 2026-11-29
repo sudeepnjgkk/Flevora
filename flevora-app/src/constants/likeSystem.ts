@@ -52,13 +52,13 @@ export async function togglePostLike({
 
   const currentLikes: string[] = Array.isArray(post.likes) ? post.likes : [];
   const wasLiked = currentLikes.includes(myUid);
-  if (forceLike && wasLiked) return true; // Double-tap already liked post ko unlike nahi karega
+  if (forceLike && wasLiked) return true;
 
   const lockKey = `post_${post.id}_${myUid}`;
   if (inFlight.has(lockKey)) return wasLiked;
   inFlight.add(lockKey);
 
-  const nextLiked = !wasLiked;
+  const nextLiked = forceLike ? true : !wasLiked;
   onOptimistic?.(nextLiked);
 
   try {
@@ -73,7 +73,7 @@ export async function togglePostLike({
         toUid: post.uid,
         fromUid: myUid,
         fromUsername: me?.username || 'user',
-        fromAvatar: me?.avatar || '',
+        fromAvatar: me?.photoUrl || me?.avatar || '',
         type: 'like',
         postId: post.id,
         mediaType: post.mediaType || 'image',
@@ -130,7 +130,7 @@ export async function toggleCommentLike({
         toUid: comment.uid,
         fromUid: myUid,
         fromUsername: me?.username || 'user',
-        fromAvatar: me?.avatar || '',
+        fromAvatar: me?.photoUrl || me?.avatar || '',
         type: 'like',
         postId,
         commentId: targetId,
