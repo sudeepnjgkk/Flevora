@@ -33,6 +33,9 @@ export const Colors = {
     muted: '#6B7280',
     tint: BRAND,
     onBrand: BRAND_TEXT,
+    accentText: '#3F6212',
+    danger: '#DC2626',
+    success: '#059669',
   },
   dark: {
     text: '#F9FAFB',
@@ -44,8 +47,19 @@ export const Colors = {
     muted: '#9CA3AF',
     tint: BRAND,
     onBrand: BRAND_TEXT,
+    accentText: BRAND,
+    danger: '#EF4444',
+    success: '#10B981',
   },
 };
+
+export function getReadableAccent(hex: string | undefined, isDark: boolean): string {
+  const col = hex || BRAND;
+  if (!isDark && (col.toUpperCase() === '#D9FF36' || col.toUpperCase() === BRAND)) {
+    return Colors.light.accentText;
+  }
+  return col;
+}
 
 type ThemeCtx = { isDark: boolean; toggleTheme: () => void; c: typeof Colors.light };
 
