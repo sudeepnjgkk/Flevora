@@ -12,7 +12,7 @@ import {
   onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
   sendPasswordResetEmail, sendEmailVerification, signOut, GoogleAuthProvider, signInWithCredential, deleteUser, User,
 } from 'firebase/auth';
-import { doc, setDoc, getDoc, getDocs, query, where, updateDoc, onSnapshot, addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { doc, setDoc, getDoc, getDocs, query, where, updateDoc, onSnapshot, addDoc, collection, serverTimestamp, limit } from 'firebase/firestore';
 import { auth, db } from '../config';
 import { ThemeProvider, useTheme, BRAND } from '../constants/theme';
 import { LangProvider } from '../constants/i18n';
@@ -24,6 +24,7 @@ import {
 import { PushPermissionModal } from '../constants/PushPermissionModal';
 import { ErrorBoundary } from '../constants/ErrorBoundary';
 import { AuthScreen } from '../constants/AuthScreen';
+import { DmCallOverlayModal } from '../constants/DmCallOverlayModal';
 
 configureForegroundNotifications();
 WebBrowser.maybeCompleteAuthSession();
@@ -51,6 +52,7 @@ function AppContent() {
   const [password, setPassword] = useState('');
   const [username, setUsername] = useState('');
   const [pushPromptOpen, setPushPromptOpen] = useState(false);
+  const [incomingCall, setIncomingCall] = useState<any>(null);
   const prevUidRef = useRef<string>('');
   const pendingRouteRef = useRef<string | null>(null);
 
@@ -131,8 +133,8 @@ function AppContent() {
   }, [loading, user]);
 
   useEffect(() => {
-    if (!user) { setAvatar(''); return; }
-    return onSnapshot(doc(db, 'users', user.uid), (s) => {
+    if (!user) { setAvatar(''); setIncomingCall(null); return; }
+    const uUser = onSnapshot(doc(db, 'users', user.uid), (s) => {
       if (!s.exists()) return;
       const d = s.data();
       setAvatar(d.avatar || '');
@@ -154,6 +156,17 @@ function AppContent() {
         updateDoc(doc(db, 'users', user.uid), { status: 'active' }).catch(() => {});
       }
     });
+    const uCalls = onSnapshot(
+      query(collection(db, 'dm_calls'), where('recipientUid', '==', user.uid), where('status', '==', 'ringing'), limit(1)),
+      (snap) => {
+        const docSnap = snap.docs[0];
+        if (!docSnap) return;
+        const d = docSnap.data();
+        if (!d.expiresAtMs || d.expiresAtMs > Date.now()) setIncomingCall(d);
+      },
+      () => {}
+    );
+    return () => { uUser(); uCalls(); };
   }, [user]);
 
   const handleAuth = async () => {
@@ -238,6 +251,7 @@ function AppContent() {
         <Tabs.Screen name="settings" options={{ href: null }} />
       </Tabs>
       <PushPermissionModal visible={pushPromptOpen} uid={user.uid} onClose={() => setPushPromptOpen(false)} />
+      {incomingCall && <DmCallOverlayModal visible={!!incomingCall} initialCall={incomingCall} myUid={user.uid} onClose={() => setIncomingCall(null)} />}
     </>
   );
 }
