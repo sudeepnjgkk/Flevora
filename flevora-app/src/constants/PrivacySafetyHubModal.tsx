@@ -320,7 +320,13 @@ export function PrivacySafetyHubModal({
           </ScrollView>
         )}
 
-        <CloseFriendsModal visible={cfOpen} uid={uid} onClose={() => setCfOpen(false)} />
+        <CloseFriendsModal
+          visible={cfOpen}
+          myUid={uid}
+          me={userData}
+          onSaved={(ids) => setUserData((p: any) => ({ ...p, closeFriends: ids }))}
+          onClose={() => setCfOpen(false)}
+        />
         <FlevoraConfirmSheet
           visible={privateConfirmOpen}
           title="Switch to Private Account?"
