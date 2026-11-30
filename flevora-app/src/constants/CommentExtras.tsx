@@ -1,6 +1,6 @@
 import React, { memo, useState } from 'react';
 import {
-  View, Text, TouchableOpacity, Image, Modal, TextInput, ScrollView, StyleSheet, Alert, Switch,
+  View, Text, TouchableOpacity, Image, Modal, TextInput, ScrollView, FlatList, StyleSheet, Alert, Switch,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { addDoc, collection, doc, serverTimestamp, updateDoc } from 'firebase/firestore';
@@ -60,7 +60,7 @@ export const CommentRow = memo(function CommentRow({
       <Text style={{ color: c.text, fontSize: 13.5, lineHeight: 19, opacity: hidden ? 0.5 : 1 }}>
         {parts.map((part, i) =>
           part.startsWith('@') ? (
-            <Text key={i} style={{ color: BRAND, fontWeight: '700' }} onPress={() => onOpenProfile(part.slice(1).toLowerCase(), true)}>
+            <Text key={i} style={{ color: c.accentText || BRAND, fontWeight: '700' }} onPress={() => onOpenProfile(part.slice(1).toLowerCase(), true)}>
               {part}
             </Text>
           ) : (
@@ -86,7 +86,7 @@ export const CommentRow = memo(function CommentRow({
             <TouchableOpacity onPress={() => onOpenProfile(item.uid)}>
               <Text style={{ color: c.text, fontWeight: '700', fontSize: 13 }}>@{item.username}</Text>
             </TouchableOpacity>
-            {pinned && <Text style={{ color: BRAND, fontSize: 11, fontWeight: '700' }}>Pinned</Text>}
+            {pinned && <Text style={{ color: c.accentText || BRAND, fontSize: 11, fontWeight: '700' }}>Pinned</Text>}
             {hidden && <Text style={{ color: '#F59E0B', fontSize: 11, fontWeight: '700' }}>Hidden</Text>}
             {item.isEdited && <Text style={{ color: c.muted, fontSize: 11 }}>edited</Text>}
           </View>
@@ -105,7 +105,7 @@ export const CommentRow = memo(function CommentRow({
                   if (!editTxt.trim()) return;
                   await editCommentDoc(postId, item.id, editTxt);
                   setEditing(false);
-                }}><Text style={{ color: BRAND, fontWeight: '800', fontSize: 12 }}>Save</Text></TouchableOpacity>
+                }}><Text style={{ color: c.accentText || BRAND, fontWeight: '800', fontSize: 12 }}>Save</Text></TouchableOpacity>
               </View>
             </View>
           ) : (
@@ -167,6 +167,66 @@ export const CommentRow = memo(function CommentRow({
   );
 });
 
+export function CommentActionMenu({
+  target, isAuthor, isPostOwner, onEdit, onDelete, onPin, onHide, onReport, onClose,
+}: {
+  target: any; isAuthor: boolean; isPostOwner: boolean;
+  onEdit: (t: any) => void; onDelete: (t: any) => void;
+  onPin: (t: any) => void; onHide: (t: any) => void;
+  onReport: (t: any) => void; onClose: () => void;
+}) {
+  const { c } = useTheme();
+  if (!target) return null;
+  const isReply = Boolean(target?.isReply);
+  const pinned = Boolean(target?.isPinned || target?.pinned);
+  const hidden = Boolean(target?.isHidden || target?.hidden);
+
+  return (
+    <Modal visible={!!target} transparent animationType="fade" onRequestClose={onClose}>
+      <TouchableOpacity style={styles.bg} activeOpacity={1} onPress={onClose}>
+        <View style={[styles.card, { backgroundColor: c.card || c.background }]}>
+          <Text style={{ color: c.muted, fontSize: 12, fontWeight: '700', marginBottom: 8 }}>
+            @{target?.username || 'comment'}
+          </Text>
+          {isPostOwner && !isReply && (
+            <>
+              <TouchableOpacity style={styles.menuBtn} onPress={() => { onClose(); onPin(target); }}>
+                <Ionicons name="pin-outline" size={19} color={c.text} />
+                <Text style={{ color: c.text, fontSize: 15, fontWeight: '600' }}>{pinned ? 'Unpin Comment' : 'Pin Comment'}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={styles.menuBtn} onPress={() => { onClose(); onHide(target); }}>
+                <Ionicons name={hidden ? 'eye-outline' : 'eye-off-outline'} size={19} color={c.text} />
+                <Text style={{ color: c.text, fontSize: 15, fontWeight: '600' }}>{hidden ? 'Unhide Comment' : 'Hide Comment'}</Text>
+              </TouchableOpacity>
+            </>
+          )}
+          {isAuthor && (
+            <TouchableOpacity style={styles.menuBtn} onPress={() => { onClose(); onEdit(target); }}>
+              <Ionicons name="create-outline" size={19} color={c.text} />
+              <Text style={{ color: c.text, fontSize: 15, fontWeight: '600' }}>Edit</Text>
+            </TouchableOpacity>
+          )}
+          {(isAuthor || isPostOwner) && (
+            <TouchableOpacity style={styles.menuBtn} onPress={() => { onClose(); onDelete(target); }}>
+              <Ionicons name="trash-outline" size={19} color="#EF4444" />
+              <Text style={{ color: '#EF4444', fontSize: 15, fontWeight: '700' }}>Delete</Text>
+            </TouchableOpacity>
+          )}
+          {!isAuthor && (
+            <TouchableOpacity style={styles.menuBtn} onPress={() => { onClose(); onReport(target); }}>
+              <Ionicons name="flag-outline" size={19} color="#EF4444" />
+              <Text style={{ color: '#EF4444', fontSize: 15, fontWeight: '700' }}>Report</Text>
+            </TouchableOpacity>
+          )}
+          <TouchableOpacity style={[styles.menuBtn, { justifyContent: 'center', borderTopWidth: 0.5, borderTopColor: c.border, marginTop: 6 }]} onPress={onClose}>
+            <Text style={{ color: c.muted, fontSize: 15, fontWeight: '700' }}>Cancel</Text>
+          </TouchableOpacity>
+        </View>
+      </TouchableOpacity>
+    </Modal>
+  );
+}
+
 export function CommentSettingsModal({
   visible, post, onClose,
 }: {
@@ -178,7 +238,7 @@ export function CommentSettingsModal({
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <TouchableOpacity style={styles.bg} activeOpacity={1} onPress={onClose}>
-        <View style={[styles.card, { backgroundColor: c.background }]}>
+        <View style={[styles.card, { backgroundColor: c.card || c.background }]}>
           <Text style={{ color: c.text, fontWeight: '800', fontSize: 16, marginBottom: 12 }}>Comment Controls</Text>
           <View style={styles.setRow}>
             <Text style={{ color: c.text, flex: 1 }}>Turn off commenting</Text>
@@ -187,6 +247,88 @@ export function CommentSettingsModal({
               await updateDoc(doc(db, 'posts', post.id), { commentsDisabled: v }).catch(() => {});
             }} />
           </View>
+        </View>
+      </TouchableOpacity>
+    </Modal>
+  );
+}
+
+export function CommentReportModal({
+  visible, target, postId, uid, onClose,
+}: {
+  visible: boolean; target: any; postId: string | null; uid: string; onClose: () => void;
+}) {
+  const { c } = useTheme();
+  const [cat, setCat] = useState(REPORT_CATS[0]);
+  const [note, setNote] = useState('');
+  if (!visible || !target || !postId) return null;
+  return (
+    <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
+      <View style={styles.bg}>
+        <View style={[styles.card, { backgroundColor: c.card || c.background }]}>
+          <Text style={{ color: c.text, fontWeight: '800', fontSize: 16, marginBottom: 10 }}>Report Comment</Text>
+          <ScrollView style={{ maxHeight: 220 }}>
+            {REPORT_CATS.map((r) => (
+              <TouchableOpacity key={r} onPress={() => setCat(r)} style={styles.setRow}>
+                <Text style={{ color: c.text, flex: 1 }}>{r}</Text>
+                <Ionicons name={cat === r ? 'radio-button-on' : 'radio-button-off'} size={18} color={cat === r ? (c.accentText || BRAND) : c.muted} />
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+          <TextInput style={[styles.editIn, { backgroundColor: c.input, color: c.text, borderColor: c.border, marginTop: 8 }]} placeholder="Optional details..." placeholderTextColor={c.muted} value={note} onChangeText={setNote} />
+          <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+            <TouchableOpacity onPress={onClose} style={[styles.btn, { backgroundColor: c.input }]}><Text style={{ color: c.text }}>Cancel</Text></TouchableOpacity>
+            <TouchableOpacity onPress={async () => {
+              await addDoc(collection(db, 'reports'), {
+                postId, commentId: target.id, type: 'comment',
+                category: cat, reason: note.trim() ? `${cat}: ${note.trim()}` : cat,
+                reporterUid: uid, reportedBy: uid, status: 'pending', createdAt: serverTimestamp(),
+              }).catch(() => {});
+              setNote('');
+              onClose();
+              Alert.alert('Reported', 'Thank you. Our team will review this comment.');
+            }} style={[styles.btn, { backgroundColor: '#EF4444' }]}><Text style={{ color: '#fff', fontWeight: '700' }}>Submit</Text></TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+export function CommentLikesModal({
+  uids, usersMap, onClose,
+}: {
+  uids: string[] | null; usersMap: Record<string, any>; onClose: () => void;
+}) {
+  const { c } = useTheme();
+  if (!uids) return null;
+  return (
+    <Modal visible={!!uids} transparent animationType="slide" onRequestClose={onClose}>
+      <TouchableOpacity style={styles.bg} activeOpacity={1} onPress={onClose}>
+        <View style={[styles.card, { backgroundColor: c.card || c.background, maxHeight: '60%' }]}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <Text style={{ color: c.text, fontWeight: '800', fontSize: 16 }}>Likes ({uids.length})</Text>
+            <TouchableOpacity onPress={onClose}><Ionicons name="close" size={22} color={c.text} /></TouchableOpacity>
+          </View>
+          <FlatList
+            data={uids}
+            keyExtractor={(id, idx) => `${id}_${idx}`}
+            ListEmptyComponent={<Text style={{ color: c.muted, textAlign: 'center', paddingVertical: 20 }}>No likes yet</Text>}
+            renderItem={({ item: id }) => {
+              const u = usersMap?.[id];
+              const dp = u?.photoUrl || u?.avatar || '';
+              return (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 }}>
+                  {dp ? <Image source={{ uri: dp }} style={styles.av} /> : (
+                    <View style={[styles.av, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}>
+                      <Ionicons name="person" size={16} color={BRAND_TEXT} />
+                    </View>
+                  )}
+                  <Text style={{ color: c.text, fontWeight: '700', fontSize: 14 }}>@{u?.username || 'user'}</Text>
+                </View>
+              );
+            }}
+          />
         </View>
       </TouchableOpacity>
     </Modal>
@@ -245,6 +387,6 @@ const styles = StyleSheet.create({
   bg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
   card: { borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16 },
   setRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10 },
+  menuBtn: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12 },
   btn: { flex: 1, paddingVertical: 11, borderRadius: 10, alignItems: 'center' },
 });
-      
