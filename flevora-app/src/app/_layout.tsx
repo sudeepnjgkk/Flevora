@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
 import { registerGlobals } from '@livekit/react-native';
 try { registerGlobals(); } catch {}
+
+import React, { useEffect, useRef, useState } from 'react';
 import { Tabs, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as WebBrowser from 'expo-web-browser';
@@ -154,7 +155,8 @@ function AppContent() {
       }
     });
   }, [user]);
-    const handleAuth = async () => {
+
+  const handleAuth = async () => {
     if (!email.trim() || !password || (!isLogin && !username.trim())) return Alert.alert('Missing Info', 'Please fill in all fields.');
     setAuthLoading(true);
     try {
