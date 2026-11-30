@@ -1,493 +1,165 @@
-import {
-  addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, getDocs,
-  increment, limit, orderBy, query, serverTimestamp, setDoc, updateDoc, where,
-} from 'firebase/firestore';
+import { Alert } from 'react-native';
+import { doc, updateDoc, arrayUnion, arrayRemove, setDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '../config';
-import { StreamQuality } from './liveProvider';
+import { dispatchPushEvent } from './push';
 
-const CLOUD_NAME = 'faqfo0lu';
-const UPLOAD_PRESET = 'flevora_upload';
+const inFlight = new Set<string>();
 
-export type LiveAudience = 'public' | 'followers' | 'restricted';
-export type LiveStatus = 'live' | 'ended' | 'expired';
-export type LiveReactionType = '❤️' | '🔥' | '👏' | '😂' | '😮' | '🎉';
-
-export const LIVE_REACTIONS: LiveReactionType[] = ['❤️', '🔥', '👏', '😂', '😮', '🎉'];
-export const LIVE_CHAT_MAX_LEN = 220;
-export const LIVE_CHAT_COOLDOWN_MS = 1800;
-export const LIVE_REACTION_COOLDOWN_MS = 900;
-export const LIVE_PRESENCE_TTL_MS = 45_000;
-
-export function checkLiveEligibility(user: any): { eligible: boolean; reason?: string } {
-  if (!user) return { eligible: false, reason: 'User profile not loaded.' };
-  if (['suspended', 'banned', 'deactivated', 'deleted'].includes(user.status)) {
-    return { eligible: false, reason: 'Your account status is currently restricted from going Live.' };
-  }
-  if (user.isMinor === true || user.liveRestricted === true) {
-    return { eligible: false, reason: 'Live hosting is restricted for this account.' };
-  }
-  return { eligible: true };
+export function formatLikeCount(count: number): string {
+  if (!count || count < 0) return '0';
+  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (count >= 1_000) return `${(count / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  return String(count);
 }
 
-export function canUserAccessLive(live: any, hostUser: any, me: any, myUid: string): { allowed: boolean; reason?: string } {
-  if (!live) return { allowed: false, reason: 'Live session not found.' };
-  if (live.hostUid === myUid) return { allowed: true };
-  if (live.status === 'ended' || live.status === 'expired') {
-    return { allowed: false, reason: 'This Live has ended.' };
-  }
-  const removedUids: string[] = Array.isArray(live.removedUids) ? live.removedUids : [];
-  if (removedUids.includes(myUid)) {
-    return { allowed: false, reason: 'You were removed from this Live session.' };
-  }
-  const hostBlocked: string[] = Array.isArray(hostUser?.blockedUsers) ? hostUser.blockedUsers : [];
-  const myBlocked: string[] = Array.isArray(me?.blockedUsers) ? me.blockedUsers : [];
-  if (hostBlocked.includes(myUid) || myBlocked.includes(live.hostUid)) {
-    return { allowed: false, reason: 'This Live is unavailable.' };
-  }
-  if (['suspended', 'banned', 'deactivated', 'deleted'].includes(hostUser?.status)) {
-    return { allowed: false, reason: 'Host account is unavailable.' };
-  }
-  if (me?.isMinor === true && live.ageRestricted === true) {
-    return { allowed: false, reason: 'This Live has age restrictions.' };
-  }
-  const followers: string[] = Array.isArray(hostUser?.followers) ? hostUser.followers : [];
-  const isFollower = followers.includes(myUid);
-  if (hostUser?.isPrivate && !isFollower) {
-    return { allowed: false, reason: 'This account is private. Follow to watch Live.' };
-  }
-  if (live.audience === 'followers' && !isFollower) {
-    return { allowed: false, reason: 'This Live is for followers only.' };
-  }
-  if (live.audience === 'restricted') {
-    const allowedUids: string[] = Array.isArray(live.allowedUids) ? live.allowedUids : [];
-    if (!allowedUids.includes(myUid)) {
-      return { allowed: false, reason: 'You are not in the selected Live audience.' };
-    }
-  }
-  return { allowed: true };
+export function formatLikesLabel(count: number): string {
+  const safe = Math.max(0, count || 0);
+  if (safe === 1) return '1 like';
+  return `${formatLikeCount(safe)} likes`;
 }
 
-export async function uploadLiveCoverToCloudinary(uri: string): Promise<string> {
-  const form = new FormData();
-  form.append('file', { uri, type: 'image/jpeg', name: `live_cover_${Date.now()}.jpg` } as any);
-  form.append('upload_preset', UPLOAD_PRESET);
-  const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUD_NAME}/image/upload`, {
-    method: 'POST',
-    body: form,
-  });
-  const json = await res.json();
-  if (!json?.secure_url) throw new Error('Cover upload failed.');
-  return json.secure_url;
-}
-
-export async function createLiveSession(params: {
-  hostUid: string;
-  hostUsername: string;
-  hostAvatar: string;
-  title: string;
-  description: string;
-  coverUrl: string;
-  audience: LiveAudience;
-  allowedUids?: string[];
-  quality: StreamQuality;
-  recordingConsent: boolean;
-  cameraEnabled: boolean;
-  micEnabled: boolean;
-  providerConnected: boolean;
-  scheduleId?: string;
-}): Promise<string> {
-  const ref = await addDoc(collection(db, 'live_sessions'), {
-    hostUid: params.hostUid,
-    hostUsername: params.hostUsername,
-    hostAvatar: params.hostAvatar || '',
-    title: params.title.trim(),
-    description: params.description.trim(),
-    coverUrl: params.coverUrl || '',
-    audience: params.audience,
-    allowedUids: params.audience === 'restricted' ? (params.allowedUids || []) : [],
-    quality: params.quality,
-    status: 'live' as LiveStatus,
-    provider: 'livekit',
-    providerConnected: params.providerConnected,
-    cameraEnabled: params.cameraEnabled,
-    micEnabled: params.micEnabled,
-    commentsDisabled: false,
-    commentsRestricted: false,
-    pinnedCommentId: null,
-    pinnedCommentText: '',
-    pinnedCommentAuthor: '',
-    moderators: [],
-    activeGuests: [],
-    removedUids: [],
-    mutedViewerUids: [],
-    viewerCount: 0,
-    peakViewers: 0,
-    totalViewerJoins: 0,
-    commentsCount: 0,
-    reactionsCount: 0,
-    sharesCount: 0,
-    recordingConsent: params.recordingConsent,
-    replayStatus: params.recordingConsent ? 'unavailable_on_spark' : 'disabled',
-    replayUrl: '',
-    replayVisibility: 'private',
-    scheduleId: params.scheduleId || '',
-    createdAt: serverTimestamp(),
-    startedAtMs: Date.now(),
-    endedAtMs: null,
-    durationSec: 0,
-  });
-  if (params.scheduleId) {
-    await updateDoc(doc(db, 'live_schedules', params.scheduleId), {
-      status: 'started',
-      startedLiveId: ref.id,
-    }).catch(() => {});
-  }
-  return ref.id;
-}
-
-export async function endLiveSession(liveId: string, startedAtMs: number): Promise<number> {
-  const durationSec = Math.max(1, Math.round((Date.now() - (startedAtMs || Date.now())) / 1000));
-  await updateDoc(doc(db, 'live_sessions', liveId), {
-    status: 'ended' as LiveStatus,
-    endedAtMs: Date.now(),
-    durationSec,
-    activeGuests: [],
-    viewerCount: 0,
-  });
-  return durationSec;
-}
-
-export async function heartbeatViewerPresence(liveId: string, uid: string, username: string, avatar: string, isFirstJoin: boolean) {
-  await setDoc(doc(db, 'live_sessions', liveId, 'presence', uid), {
-    uid,
-    username,
-    avatar: avatar || '',
-    lastSeenMs: Date.now(),
-    active: true,
-  }, { merge: true });
-  if (isFirstJoin) {
-    await updateDoc(doc(db, 'live_sessions', liveId), {
-      totalViewerJoins: increment(1),
-    }).catch(() => {});
-  }
-}
-
-export async function leaveViewerPresence(liveId: string, uid: string) {
-  await deleteDoc(doc(db, 'live_sessions', liveId, 'presence', uid)).catch(() => {});
-}
-
-export async function syncLiveViewerCount(liveId: string, currentPeak: number): Promise<number> {
-  const snap = await getDocs(collection(db, 'live_sessions', liveId, 'presence'));
-  const now = Date.now();
-  let activeCount = 0;
-  const staleDeletes: Promise<any>[] = [];
-  snap.docs.forEach((d) => {
-    const data = d.data();
-    if (data.lastSeenMs && now - data.lastSeenMs <= LIVE_PRESENCE_TTL_MS && data.active !== false) {
-      activeCount += 1;
-    } else {
-      staleDeletes.push(deleteDoc(d.ref).catch(() => {}));
-    }
-  });
-  if (staleDeletes.length) await Promise.all(staleDeletes);
-  const nextPeak = Math.max(currentPeak || 0, activeCount);
-  await updateDoc(doc(db, 'live_sessions', liveId), {
-    viewerCount: activeCount,
-    peakViewers: nextPeak,
-  }).catch(() => {});
-  return activeCount;
-}
-
-let lastChatSentMs = 0;
-let lastChatText = '';
-
-export async function sendLiveChatMessage(params: {
-  liveId: string;
-  uid: string;
-  username: string;
-  avatar: string;
-  text: string;
-  isHost: boolean;
-  isModerator: boolean;
-}) {
-  const clean = params.text.trim();
-  if (!clean) throw new Error('Message cannot be empty.');
-  if (clean.length > LIVE_CHAT_MAX_LEN) throw new Error(`Max ${LIVE_CHAT_MAX_LEN} characters allowed.`);
-  const now = Date.now();
-  if (now - lastChatSentMs < LIVE_CHAT_COOLDOWN_MS) {
-    throw new Error('You are sending messages too fast. Wait a moment.');
-  }
-  if (clean.toLowerCase() === lastChatText.toLowerCase() && now - lastChatSentMs < 10_000) {
-    throw new Error('Duplicate message blocked.');
-  }
-  lastChatSentMs = now;
-  lastChatText = clean;
-  await addDoc(collection(db, 'live_sessions', params.liveId, 'chat'), {
-    uid: params.uid,
-    username: params.username,
-    avatar: params.avatar || '',
-    text: clean,
-    isHost: params.isHost,
-    isModerator: params.isModerator,
-    deleted: false,
-    createdAt: serverTimestamp(),
-    createdAtMs: now,
-  });
-  await updateDoc(doc(db, 'live_sessions', params.liveId), {
-    commentsCount: increment(1),
-  }).catch(() => {});
-}
-
-let lastReactionMs = 0;
-
-export async function sendLiveReaction(liveId: string, uid: string, emoji: LiveReactionType): Promise<boolean> {
-  const now = Date.now();
-  if (now - lastReactionMs < LIVE_REACTION_COOLDOWN_MS) return false;
-  lastReactionMs = now;
-  await setDoc(doc(db, 'live_sessions', liveId, 'reactions', uid), {
-    uid,
-    emoji,
-    sentAtMs: now,
-  }, { merge: true });
-  await updateDoc(doc(db, 'live_sessions', liveId), {
-    reactionsCount: increment(1),
-  }).catch(() => {});
+function canNotify(targetUser: any, myUid: string, targetUid: string): boolean {
+  if (!targetUid || targetUid === myUid) return false;
+  if (!targetUser) return true;
+  if (targetUser.notifLikes === false) return false;
+  if (typeof targetUser.notifPausedUntil === 'number' && targetUser.notifPausedUntil > Date.now()) return false;
+  if (Array.isArray(targetUser.blockedUsers) && targetUser.blockedUsers.includes(myUid)) return false;
   return true;
 }
-export async function pinLiveComment(liveId: string, msg: { id: string; text: string; username: string } | null) {
-  await updateDoc(doc(db, 'live_sessions', liveId), {
-    pinnedCommentId: msg ? msg.id : null,
-    pinnedCommentText: msg ? msg.text : '',
-    pinnedCommentAuthor: msg ? msg.username : '',
-  });
-}
 
-export async function deleteLiveComment(liveId: string, msgId: string, actorUid: string) {
-  await updateDoc(doc(db, 'live_sessions', liveId, 'chat', msgId), {
-    deleted: true,
-    deletedBy: actorUid,
-  });
-  await addDoc(collection(db, 'live_sessions', liveId, 'moderation_logs'), {
-    action: 'delete_comment',
-    targetId: msgId,
-    actorUid,
-    createdAt: serverTimestamp(),
-  }).catch(() => {});
-}
+export async function togglePostLike({
+  post,
+  myUid,
+  me,
+  targetUser,
+  forceLike = false,
+  onOptimistic,
+  onRollback,
+}: {
+  post: any;
+  myUid: string;
+  me?: any;
+  targetUser?: any;
+  forceLike?: boolean;
+  onOptimistic?: (nextLiked: boolean) => void;
+  onRollback?: (prevLiked: boolean) => void;
+}): Promise<boolean> {
+  if (!myUid) {
+    Alert.alert('Sign In Required', 'Please sign in to like posts.');
+    return false;
+  }
+  if (!post?.id || post.isDeleted || post.status === 'deleted') return false;
 
-export async function toggleLiveComments(liveId: string, disabled: boolean, actorUid: string) {
-  await updateDoc(doc(db, 'live_sessions', liveId), { commentsDisabled: disabled });
-  await addDoc(collection(db, 'live_sessions', liveId, 'moderation_logs'), {
-    action: disabled ? 'disable_comments' : 'enable_comments',
-    actorUid,
-    createdAt: serverTimestamp(),
-  }).catch(() => {});
-}
+  const currentLikes: string[] = Array.isArray(post.likes) ? post.likes : [];
+  const wasLiked = currentLikes.includes(myUid);
+  if (forceLike && wasLiked) return true;
 
-export async function toggleModerator(liveId: string, targetUid: string, targetUsername: string, makeMod: boolean, hostUid: string) {
-  if (makeMod) {
-    await setDoc(doc(db, 'live_sessions', liveId, 'moderators', targetUid), {
-      uid: targetUid,
-      username: targetUsername,
-      assignedBy: hostUid,
-      active: true,
-      createdAt: serverTimestamp(),
+  const lockKey = `post_${post.id}_${myUid}`;
+  if (inFlight.has(lockKey)) return wasLiked;
+  inFlight.add(lockKey);
+
+  const nextLiked = !wasLiked;
+  onOptimistic?.(nextLiked);
+
+  try {
+    await updateDoc(doc(db, 'posts', post.id), {
+      likes: nextLiked ? arrayUnion(myUid) : arrayRemove(myUid),
     });
-    await updateDoc(doc(db, 'live_sessions', liveId), { moderators: arrayUnion(targetUid) });
-  } else {
-    await deleteDoc(doc(db, 'live_sessions', liveId, 'moderators', targetUid)).catch(() => {});
-    await updateDoc(doc(db, 'live_sessions', liveId), { moderators: arrayRemove(targetUid) });
+
+    if (nextLiked && canNotify(targetUser, myUid, post.uid)) {
+      const notifId = `like_${post.id}_${myUid}`;
+      const isReel = post.mediaType === 'video';
+      await setDoc(doc(db, 'notifications', notifId), {
+        toUid: post.uid,
+        fromUid: myUid,
+        fromUsername: me?.username || 'user',
+        fromAvatar: me?.avatar || '',
+        type: 'like',
+        postId: post.id,
+        mediaType: post.mediaType || 'image',
+        message: isReel ? 'liked your reel.' : 'liked your post.',
+        read: false,
+        createdAt: serverTimestamp(),
+      }, { merge: true }).catch(() => {});
+
+      dispatchPushEvent({
+        recipientUid: post.uid,
+        eventType: 'like',
+        title: 'Flevora',
+        message: `@${me?.username || 'Someone'} liked your ${isReel ? 'reel' : 'post'}.`,
+        relatedEntityId: post.id,
+        dedupKey: notifId,
+        data: { type: 'like', postId: post.id, mediaType: post.mediaType || 'image', fromUid: myUid },
+      });
+    }
+    return nextLiked;
+  } catch {
+    onRollback?.(wasLiked);
+    Alert.alert('Action Failed', 'Could not update like. Check your internet or permissions.');
+    return wasLiked;
+  } finally {
+    inFlight.delete(lockKey);
   }
 }
 
-export async function moderateViewer(params: {
-  liveId: string;
-  targetUid: string;
-  actorUid: string;
-  action: 'remove' | 'mute_chat' | 'unmute_chat';
-}) {
-  if (params.action === 'remove') {
-    await updateDoc(doc(db, 'live_sessions', params.liveId), { removedUids: arrayUnion(params.targetUid) });
-    await deleteDoc(doc(db, 'live_sessions', params.liveId, 'presence', params.targetUid)).catch(() => {});
-  } else if (params.action === 'mute_chat') {
-    await updateDoc(doc(db, 'live_sessions', params.liveId), { mutedViewerUids: arrayUnion(params.targetUid) });
-  } else {
-    await updateDoc(doc(db, 'live_sessions', params.liveId), { mutedViewerUids: arrayRemove(params.targetUid) });
+export async function toggleCommentLike({
+  postId,
+  comment,
+  replyId,
+  myUid,
+  me,
+  targetUser,
+}: {
+  postId: string;
+  comment: any;
+  replyId?: string;
+  myUid: string;
+  me?: any;
+  targetUser?: any;
+}): Promise<boolean> {
+  if (!myUid || !postId || !comment?.id) return false;
+  const targetId = replyId || comment.id;
+  const lockKey = `comment_${targetId}_${myUid}`;
+  if (inFlight.has(lockKey)) return false;
+  inFlight.add(lockKey);
+
+  const wasLiked = Array.isArray(comment.likes) && comment.likes.includes(myUid);
+  const nextLiked = !wasLiked;
+  const ref = replyId
+    ? doc(db, 'posts', postId, 'comments', comment.id, 'replies', replyId)
+    : doc(db, 'posts', postId, 'comments', comment.id);
+
+  try {
+    await updateDoc(ref, { likes: nextLiked ? arrayUnion(myUid) : arrayRemove(myUid) });
+    if (nextLiked && canNotify(targetUser, myUid, comment.uid)) {
+      const notifId = `clike_${targetId}_${myUid}`;
+      await setDoc(doc(db, 'notifications', notifId), {
+        toUid: comment.uid,
+        fromUid: myUid,
+        fromUsername: me?.username || 'user',
+        fromAvatar: me?.avatar || '',
+        type: 'like',
+        postId,
+        commentId: targetId,
+        message: 'liked your comment.',
+        read: false,
+        createdAt: serverTimestamp(),
+      }, { merge: true }).catch(() => {});
+
+      dispatchPushEvent({
+        recipientUid: comment.uid,
+        eventType: 'like',
+        title: 'Flevora',
+        message: `@${me?.username || 'Someone'} liked your comment.`,
+        relatedEntityId: postId,
+        dedupKey: notifId,
+        data: { type: 'like', postId, commentId: targetId, fromUid: myUid },
+      });
+    }
+    return nextLiked;
+  } catch {
+    return wasLiked;
+  } finally {
+    inFlight.delete(lockKey);
   }
-  await addDoc(collection(db, 'live_sessions', params.liveId, 'moderation_logs'), {
-    action: params.action,
-    targetUid: params.targetUid,
-    actorUid: params.actorUid,
-    createdAt: serverTimestamp(),
-  }).catch(() => {});
-}
-
-export async function reportLiveContent(params: {
-  reporterUid: string;
-  targetType: 'live' | 'live_host' | 'live_guest' | 'live_viewer' | 'live_comment';
-  liveId: string;
-  targetUid?: string;
-  messageId?: string;
-  reason: string;
-}) {
-  await addDoc(collection(db, 'reports'), {
-    type: params.targetType,
-    liveId: params.liveId,
-    targetUid: params.targetUid || '',
-    messageId: params.messageId || '',
-    reason: params.reason.trim() || 'Inappropriate Live activity',
-    reporterUid: params.reporterUid,
-    reportedBy: params.reporterUid,
-    status: 'pending',
-    createdAt: serverTimestamp(),
-  });
-}
-
-export async function requestToJoinLiveGuest(liveId: string, uid: string, username: string, avatar: string) {
-  await setDoc(doc(db, 'live_sessions', liveId, 'guest_requests', uid), {
-    uid,
-    username,
-    avatar: avatar || '',
-    direction: 'viewer_request',
-    status: 'pending',
-    createdAtMs: Date.now(),
-    expiresAtMs: Date.now() + 10 * 60_000,
-  });
-}
-
-export async function inviteGuestToLive(liveId: string, uid: string, username: string, avatar: string) {
-  await setDoc(doc(db, 'live_sessions', liveId, 'guest_requests', uid), {
-    uid,
-    username,
-    avatar: avatar || '',
-    direction: 'host_invite',
-    status: 'pending',
-    createdAtMs: Date.now(),
-    expiresAtMs: Date.now() + 10 * 60_000,
-  });
-}
-
-export async function respondGuestRequest(
-  liveId: string,
-  guestUid: string,
-  status: 'accepted' | 'declined' | 'cancelled' | 'removed' | 'left'
-) {
-  await updateDoc(doc(db, 'live_sessions', liveId, 'guest_requests', guestUid), {
-    status,
-    updatedAtMs: Date.now(),
-  }).catch(() => {});
-  if (status === 'accepted') {
-    await updateDoc(doc(db, 'live_sessions', liveId), {
-      activeGuests: arrayUnion(guestUid),
-    }).catch(() => {});
-  } else {
-    await updateDoc(doc(db, 'live_sessions', liveId), {
-      activeGuests: arrayRemove(guestUid),
-    }).catch(() => {});
-  }
-}
-
-export interface LiveScheduleItem {
-  id: string;
-  hostUid: string;
-  hostUsername: string;
-  hostAvatar: string;
-  title: string;
-  description: string;
-  coverUrl: string;
-  scheduledAtMs: number;
-  timezone: string;
-  audience: LiveAudience;
-  status: 'pending' | 'cancelled' | 'started' | 'ended' | 'expired';
-  reminderUids: string[];
-  startedLiveId?: string;
-}
-
-export async function createLiveSchedule(params: {
-  hostUid: string;
-  hostUsername: string;
-  hostAvatar: string;
-  title: string;
-  description: string;
-  coverUrl: string;
-  scheduledAtMs: number;
-  audience: LiveAudience;
-}): Promise<string> {
-  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
-  const ref = await addDoc(collection(db, 'live_schedules'), {
-    hostUid: params.hostUid,
-    hostUsername: params.hostUsername,
-    hostAvatar: params.hostAvatar || '',
-    title: params.title.trim(),
-    description: params.description.trim(),
-    coverUrl: params.coverUrl || '',
-    scheduledAtMs: params.scheduledAtMs,
-    timezone: tz,
-    audience: params.audience,
-    status: 'pending',
-    reminderUids: [],
-    createdAt: serverTimestamp(),
-  });
-  return ref.id;
-}
-
-export async function toggleLiveScheduleReminder(scheduleId: string, uid: string, wantReminder: boolean) {
-  await updateDoc(doc(db, 'live_schedules', scheduleId), {
-    reminderUids: wantReminder ? arrayUnion(uid) : arrayRemove(uid),
-  });
-}
-
-export async function cancelLiveSchedule(scheduleId: string) {
-  await updateDoc(doc(db, 'live_schedules', scheduleId), { status: 'cancelled' });
-}
-
-export async function fetchActiveLives(maxCount = 20): Promise<any[]> {
-  const snap = await getDocs(
-    query(collection(db, 'live_sessions'), where('status', '==', 'live'), orderBy('startedAtMs', 'desc'), limit(maxCount))
-  );
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-}
-
-export async function fetchHostLiveHistory(hostUid: string, maxCount = 25): Promise<any[]> {
-  const snap = await getDocs(
-    query(collection(db, 'live_sessions'), where('hostUid', '==', hostUid), orderBy('startedAtMs', 'desc'), limit(maxCount))
-  );
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-}
-
-export async function fetchUpcomingSchedules(maxCount = 20): Promise<LiveScheduleItem[]> {
-  const snap = await getDocs(
-    query(collection(db, 'live_schedules'), where('status', '==', 'pending'), orderBy('scheduledAtMs', 'asc'), limit(maxCount))
-  );
-  const now = Date.now();
-  return snap.docs
-    .map((d) => ({ id: d.id, ...d.data() } as LiveScheduleItem))
-    .filter((s) => s.scheduledAtMs > now - 30 * 60_000);
-}
-
-export function computeLiveAnalytics(sessions: any[]) {
-  const endedOrLive = sessions || [];
-  let totalDurationSec = 0;
-  let peakConcurrent = 0;
-  let totalJoins = 0;
-  let totalComments = 0;
-  let totalReactions = 0;
-  let totalShares = 0;
-  endedOrLive.forEach((s) => {
-    totalDurationSec += s.durationSec || 0;
-    peakConcurrent = Math.max(peakConcurrent, s.peakViewers || 0);
-    totalJoins += s.totalViewerJoins || 0;
-    totalComments += s.commentsCount || 0;
-    totalReactions += s.reactionsCount || 0;
-    totalShares += s.sharesCount || 0;
-  });
-  return {
-    liveCount: endedOrLive.length,
-    totalDurationMin: Math.round(totalDurationSec / 60),
-    peakConcurrent,
-    totalJoins,
-    totalComments,
-    totalReactions,
-    totalShares,
-  };
 }
