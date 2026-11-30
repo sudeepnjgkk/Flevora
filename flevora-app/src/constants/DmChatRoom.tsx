@@ -7,7 +7,7 @@ import { useRouter } from 'expo-router';
 import { doc, updateDoc, deleteDoc, collection, arrayUnion, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db } from '../config';
 import { BRAND, BRAND_TEXT, NEON } from './theme';
-import { sendPush } from './push';
+import { dispatchPushEvent } from './push';
 import { ChatInfoModal } from './ChatInfoModal';
 import { DmCallOverlayModal } from './DmCallOverlayModal';
 import { DmCallType, startDmCall } from './dmCallSystem';
@@ -100,7 +100,16 @@ export function DmChatRoom({ myUid, me, chatId: propChatId, convo, targetUid, ta
         createdAt: serverTimestamp(),
       });
       await batch.commit();
-      if (otherUser?.expoPushToken && !(me?.mutedMsgChats?.[targetUid])) sendPush(otherUser.expoPushToken, me?.username || 'New Message', body || 'Sent a message');
+      if (!isGroup && targetUid && !(me?.mutedMsgChats?.[targetUid])) {
+        dispatchPushEvent({
+          recipientUid: targetUid,
+          eventType: 'dm',
+          title: `@${me?.username || 'Message'}`,
+          message: body || (mediaType === 'audio' ? 'Sent a voice message' : 'Sent media'),
+          relatedEntityId: chatId,
+          data: { type: 'dm', chatId, fromUid: myUid },
+        });
+      }
     } catch {
       Alert.alert('Failed', 'Message could not be sent.');
     }
@@ -249,3 +258,4 @@ const s = StyleSheet.create({
   inpBar: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: 0.5 },
   inp: { flex: 1, borderWidth: 1, borderRadius: 22, paddingHorizontal: 14, paddingVertical: 8, fontSize: 14, maxHeight: 90 },
 });
+            
