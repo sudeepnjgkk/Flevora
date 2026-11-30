@@ -1,11 +1,10 @@
 import { addDoc, collection, doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from '../config';
+import { dispatchPushEvent } from './push';
 
 export type NotifType =
   | 'like' | 'comment' | 'reply' | 'follow' | 'follow_request'
-  | 'mention' | 'tag' | 'story_like' | 'story_reply' | 'story_reaction' | 'repost'
-  | 'live' | 'live_started' | 'live_schedule_reminder' | 'live_guest_invite'
-  | 'live_guest_request' | 'live_guest_accepted' | 'live_mod_invite' | 'live_shared';
+  | 'mention' | 'tag' | 'story_like' | 'story_reply' | 'story_reaction' | 'repost' | 'live';
 
 export async function sendNotification(p: {
   toUid: string;
@@ -18,7 +17,6 @@ export async function sendNotification(p: {
   commentId?: string;
   storyId?: string;
   liveId?: string;
-  scheduleId?: string;
   mediaUrl?: string;
 }) {
   if (!p.toUid || !p.fromUid || p.toUid === p.fromUid) return;
@@ -33,17 +31,33 @@ export async function sendNotification(p: {
     commentId: p.commentId || '',
     storyId: p.storyId || '',
     liveId: p.liveId || '',
-    scheduleId: p.scheduleId || '',
     mediaUrl: p.mediaUrl || '',
     read: false,
     actionStatus: p.type === 'follow_request' ? 'pending' : '',
     createdAt: serverTimestamp(),
   };
-  const dedup = ['like', 'follow', 'repost', 'story_like', 'live_started'].includes(p.type);
+  const dedup = ['like', 'follow', 'repost', 'story_like'].includes(p.type);
+  const key = dedup ? `${p.type}_${p.fromUid}_${p.toUid}_${p.postId || p.storyId || 'u'}` : '';
   if (dedup) {
-    const key = `${p.type}_${p.fromUid}_${p.toUid}_${p.liveId || p.postId || p.storyId || 'u'}`;
     await setDoc(doc(db, 'notifications', key), payload, { merge: true }).catch(() => {});
   } else {
     await addDoc(collection(db, 'notifications'), payload).catch(() => {});
   }
+
+  dispatchPushEvent({
+    recipientUid: p.toUid,
+    eventType: p.type,
+    title: 'Flevora',
+    message: `@${p.fromUsername || 'Someone'} ${p.message}`,
+    relatedEntityId: p.postId || p.reelId || p.storyId || p.liveId || '',
+    dedupKey: key || undefined,
+    data: {
+      type: p.type,
+      postId: p.postId || '',
+      reelId: p.reelId || '',
+      storyId: p.storyId || '',
+      liveId: p.liveId || '',
+      fromUid: p.fromUid,
+    },
+  }).catch(() => {});
 }
