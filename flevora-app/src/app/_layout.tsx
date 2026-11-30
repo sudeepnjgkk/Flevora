@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { registerGlobals } from '@livekit/react-native';
+try { registerGlobals(); } catch {}
 import { Tabs, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as WebBrowser from 'expo-web-browser';
