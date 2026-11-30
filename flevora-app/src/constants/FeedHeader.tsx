@@ -158,8 +158,8 @@ export function FeedHeader() {
       <Modal visible={!!uploadMode} animationType="slide" onRequestClose={() => setUploadMode(null)}>
         <UploadScreen initialMode={uploadMode || 'POST'} onClose={() => setUploadMode(null)} />
       </Modal>
-      <LiveSetupModal visible={liveSetupOpen} onClose={() => setLiveSetupOpen(false)} />
-      <LiveDiscoveryModal visible={liveDiscoveryOpen} onClose={() => setLiveDiscoveryOpen(false)} />
+      {liveSetupOpen && <LiveSetupModal visible={liveSetupOpen} onClose={() => setLiveSetupOpen(false)} />}
+      {liveDiscoveryOpen && <LiveDiscoveryModal visible={liveDiscoveryOpen} onClose={() => setLiveDiscoveryOpen(false)} />}
       {watchLiveId && <LiveViewerModal visible={!!watchLiveId} liveId={watchLiveId} onClose={() => setWatchLiveId(null)} />}
       <StoryCreatorModal visible={creatorOpen} onClose={() => setCreatorOpen(false)} />
       <StoryViewerModal visible={!!viewStories} stories={viewStories || []} onClose={() => setViewStories(null)} onAddStory={() => { setViewStories(null); setCreatorOpen(true); }} />
