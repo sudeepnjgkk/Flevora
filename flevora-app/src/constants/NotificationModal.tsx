@@ -1,14 +1,14 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { View, Text, Modal, FlatList, TouchableOpacity, Image, ActivityIndicator, Alert, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { collection, query, where, orderBy, limit, onSnapshot, updateDoc, doc, arrayUnion, arrayRemove } from 'firebase/firestore';
 import { auth, db } from '../config';
-import { useTheme, BRAND } from './theme';
+import { useTheme, BRAND, BRAND_TEXT } from './theme';
 import { StoryViewerModal } from './StoryViewerModal';
 
 const relTime = (ts: any) => {
-  const d = ts?.toDate ? ts.toDate() : null;
+  const d = typeof ts?.toDate === 'function' ? ts.toDate() : null;
   if (!d) return 'now';
   const m = Math.floor((Date.now() - d.getTime()) / 60000);
   if (m < 1) return 'now';
@@ -30,27 +30,40 @@ export function NotificationModal({ visible, onClose }: { visible: boolean; onCl
   const [postsMap, setPostsMap] = useState<Record<string, any>>({});
   const [storiesMap, setStoriesMap] = useState<Record<string, any>>({});
   const [viewStory, setViewStory] = useState<any[] | null>(null);
+  const hasLoadedRef = useRef(false);
 
   useEffect(() => {
-    if (!uid || !visible) return;
-    setLoading(true);
-    const u1 = onSnapshot(query(collection(db, 'notifications'), where('toUid', '==', uid), orderBy('createdAt', 'desc'), limit(lim)), (s) => {
-      setItems(s.docs.map((d) => ({ id: d.id, ...d.data() })));
-      setLoading(false);
-    }, () => setLoading(false));
+    if (!uid || !visible) {
+      hasLoadedRef.current = false;
+      return;
+    }
     const u2 = onSnapshot(collection(db, 'users'), (s) => {
       const m: Record<string, any> = {};
       s.docs.forEach((d) => { m[d.id] = { id: d.id, ...d.data() }; });
       setUsersMap(m);
       if (m[uid]) setMe(m[uid]);
-    });
+    }, () => {});
     const u3 = onSnapshot(collection(db, 'posts'), (s) => {
       const m: Record<string, any> = {}; s.docs.forEach((d) => { m[d.id] = { id: d.id, ...d.data() }; }); setPostsMap(m);
-    });
+    }, () => {});
     const u4 = onSnapshot(collection(db, 'stories'), (s) => {
       const m: Record<string, any> = {}; s.docs.forEach((d) => { m[d.id] = { id: d.id, ...d.data() }; }); setStoriesMap(m);
+    }, () => {});
+    return () => { u2(); u3(); u4(); };
+  }, [uid, visible]);
+
+  useEffect(() => {
+    if (!uid || !visible) return;
+    if (!hasLoadedRef.current) setLoading(true);
+    const u1 = onSnapshot(query(collection(db, 'notifications'), where('toUid', '==', uid), orderBy('createdAt', 'desc'), limit(lim)), (s) => {
+      setItems(s.docs.map((d) => ({ id: d.id, ...d.data() })));
+      hasLoadedRef.current = true;
+      setLoading(false);
+    }, () => {
+      hasLoadedRef.current = true;
+      setLoading(false);
     });
-    return () => { u1(); u2(); u3(); u4(); };
+    return () => { u1(); };
   }, [uid, visible, lim]);
 
   const grouped = useMemo(() => {
@@ -115,22 +128,25 @@ export function NotificationModal({ visible, onClose }: { visible: boolean; onCl
         <View style={[s.hdr, { borderBottomColor: c.border }]}>
           <TouchableOpacity onPress={onClose}><Ionicons name="arrow-back" size={24} color={c.text} /></TouchableOpacity>
           <Text style={{ color: c.text, fontSize: 18, fontWeight: '800' }}>Notifications</Text>
-          <TouchableOpacity onPress={() => items.filter((i) => !i.read).forEach((i) => updateDoc(doc(db, 'notifications', i.id), { read: true }))}>
-            <Ionicons name="checkmark-done" size={22} color={BRAND} />
+          <TouchableOpacity onPress={() => items.filter((i) => !i.read).forEach((i) => updateDoc(doc(db, 'notifications', i.id), { read: true }).catch(() => {}))}>
+            <Ionicons name="checkmark-done" size={22} color={c.accentText || BRAND} />
           </TouchableOpacity>
         </View>
 
         <View style={s.tabs}>
           {(['all', 'following', 'unread'] as const).map((t) => (
             <TouchableOpacity key={t} onPress={() => setFilter(t)} style={[s.pill, { backgroundColor: filter === t ? BRAND : c.surface }]}>
-              <Text style={{ color: filter === t ? '#fff' : c.text, fontWeight: '700', fontSize: 13, textTransform: 'capitalize' }}>{t}</Text>
+              <Text style={{ color: filter === t ? BRAND_TEXT : c.text, fontWeight: '700', fontSize: 13, textTransform: 'capitalize' }}>{t}</Text>
             </TouchableOpacity>
           ))}
         </View>
 
-        {loading ? <ActivityIndicator size="large" color={BRAND} style={{ marginTop: 40 }} /> : (
+        {loading ? <ActivityIndicator size="large" color={c.accentText || BRAND} style={{ marginTop: 40 }} /> : (
           <FlatList
-            data={grouped} keyExtractor={(i) => i.id} onEndReached={() => setLim((n) => n + 20)} onEndReachedThreshold={0.4}
+            data={grouped}
+            keyExtractor={(i) => i.id}
+            onEndReached={() => { if (!loading && items.length >= lim) setLim((n) => n + 20); }}
+            onEndReachedThreshold={0.4}
             ListEmptyComponent={
               <View style={{ alignItems: 'center', marginTop: 80 }}>
                 <Ionicons name="heart-outline" size={48} color={c.muted} />
@@ -147,10 +163,10 @@ export function NotificationModal({ visible, onClose }: { visible: boolean; onCl
               const msg = item.groupCount > 1 ? `and ${item.groupCount - 1} others liked your post.` : item.message;
 
               return (
-                <TouchableOpacity style={[s.row, !item.read && { backgroundColor: `${BRAND}0F` }]} onPress={() => onTapItem(item)}>
+                <TouchableOpacity style={[s.row, !item.read && { backgroundColor: `${BRAND}18` }]} onPress={() => onTapItem(item)}>
                   {!item.read && <View style={s.blueDot} />}
                   <TouchableOpacity onPress={() => { onClose(); if (item.fromUid) router.push(`/user/${item.fromUid}` as any); }}>
-                    {dp ? <Image source={{ uri: dp }} style={s.av} /> : <View style={[s.av, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}><Ionicons name="person" size={20} color="#fff" /></View>}
+                    {dp ? <Image source={{ uri: dp }} style={s.av} /> : <View style={[s.av, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}><Ionicons name="person" size={20} color={BRAND_TEXT} /></View>}
                   </TouchableOpacity>
                   <View style={{ flex: 1 }}>
                     <Text style={{ color: c.text, fontSize: 14, lineHeight: 19 }}>
@@ -159,7 +175,7 @@ export function NotificationModal({ visible, onClose }: { visible: boolean; onCl
                     </Text>
                     {item.type === 'follow_request' && item.actionStatus === 'pending' && (
                       <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
-                        <TouchableOpacity onPress={() => handleReq(item, true)} style={s.reqBtn}><Text style={{ color: '#fff', fontWeight: '700', fontSize: 12 }}>Confirm</Text></TouchableOpacity>
+                        <TouchableOpacity onPress={() => handleReq(item, true)} style={s.reqBtn}><Text style={{ color: BRAND_TEXT, fontWeight: '700', fontSize: 12 }}>Confirm</Text></TouchableOpacity>
                         <TouchableOpacity onPress={() => handleReq(item, false)} style={[s.reqBtn, { backgroundColor: c.surface }]}><Text style={{ color: c.text, fontWeight: '700', fontSize: 12 }}>Delete</Text></TouchableOpacity>
                       </View>
                     )}
@@ -169,7 +185,7 @@ export function NotificationModal({ visible, onClose }: { visible: boolean; onCl
                   </View>
                   {item.type === 'follow' && item.fromUid ? (
                     <TouchableOpacity onPress={() => handleFollowBack(item.fromUid)} style={[s.fBtn, { backgroundColor: isF ? c.surface : BRAND }]}>
-                      <Text style={{ color: isF ? c.text : '#fff', fontWeight: '700', fontSize: 12 }}>{isF ? 'Following' : 'Follow Back'}</Text>
+                      <Text style={{ color: isF ? c.text : BRAND_TEXT, fontWeight: '700', fontSize: 12 }}>{isF ? 'Following' : 'Follow Back'}</Text>
                     </TouchableOpacity>
                   ) : thumb ? <Image source={{ uri: thumb }} style={s.thumb} /> : null}
                 </TouchableOpacity>
