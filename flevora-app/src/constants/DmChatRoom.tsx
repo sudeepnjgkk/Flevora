@@ -6,9 +6,11 @@ import { AudioModule, RecordingPresets, useAudioPlayer, useAudioRecorder } from 
 import { useRouter } from 'expo-router';
 import { doc, updateDoc, deleteDoc, collection, arrayUnion, serverTimestamp, writeBatch } from 'firebase/firestore';
 import { db } from '../config';
-import { BRAND, NEON } from './theme';
+import { BRAND, BRAND_TEXT, NEON } from './theme';
 import { sendPush } from './push';
 import { ChatInfoModal } from './ChatInfoModal';
+import { DmCallOverlayModal } from './DmCallOverlayModal';
+import { DmCallType, startDmCall } from './dmCallSystem';
 
 const CLOUD = 'faqfo0lu';
 const PRESET = 'flevora_upload';
@@ -24,15 +26,12 @@ function VoiceBubble({ uri, mine, textColor }: { uri: string; mine: boolean; tex
   return (
     <TouchableOpacity onPress={toggle} style={{ flexDirection: 'row', alignItems: 'center', gap: 8, minWidth: 130 }}>
       <Ionicons name={playing ? 'pause-circle' : 'play-circle'} size={28} color={mine ? '#fff' : BRAND} />
-      <Text style={{ color: mine ? '#fff' : textColor, fontSize: 13, fontWeight: '600' }}>{playing ? 'Pause voice' : 'Play voice'}</Text>
+      <Text style={{ color: mine ? '#fff' : textColor, fontWeight: '700', fontSize: 13 }}>Voice message</Text>
     </TouchableOpacity>
   );
 }
 
-export function DmChatRoom({
-  myUid, targetUid, targetName, chatId: propChatId, convo, me, otherUser, msgs, onBack, onForward,
-}: any) {
-  const c = require('./theme').useTheme().c;
+export function DmChatRoom({ myUid, me, chatId: propChatId, convo, targetUid, targetName, otherUser, msgs, onBack, onForward, c }: any) {
   const router = useRouter();
   const [text, setText] = useState('');
   const [replyTo, setReplyTo] = useState<any>(null);
@@ -41,6 +40,8 @@ export function DmChatRoom({
   const [infoOpen, setInfoOpen] = useState(false);
   const [chatColor, setChatColor] = useState(NEON.purple);
   const [recording, setRecording] = useState(false);
+  const [callingBusy, setCallingBusy] = useState(false);
+  const [activeCall, setActiveCall] = useState<any>(null);
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
 
   const chatId = propChatId || [myUid, targetUid].sort().join('_');
@@ -49,6 +50,23 @@ export function DmChatRoom({
   const online = !isGroup && (otherUser?.isOnline || (otherUser?.lastSeen?.toDate ? Date.now() - otherUser.lastSeen.toDate().getTime() < 300000 : false));
   const sub = isGroup ? `${convo?.participants?.length || 0} members` : otherUser?.typingTo === myUid ? 'Typing...' : online ? 'Active now' : 'Offline';
   const dp = otherUser?.photoUrl || otherUser?.avatar || '';
+
+  const initiateCall = async (type: DmCallType) => {
+    if (isGroup) return Alert.alert('Unavailable', 'Calls are supported in 1-on-1 DMs only.');
+    if (blocked || !targetUid) return Alert.alert('Unavailable', 'Cannot call this user.');
+    if (callingBusy || activeCall) return;
+    setCallingBusy(true);
+    try {
+      const res = await startDmCall(targetUid, type);
+      if (!res.ok || !res.call) {
+        Alert.alert(res.busy ? 'Line Busy' : 'Call Unavailable', res.error || 'Could not start call.');
+        return;
+      }
+      setActiveCall(res.call);
+    } finally {
+      setCallingBusy(false);
+    }
+  };
 
   const sendMsg = async (mediaUrl = '', mediaType = 'text') => {
     const body = text.trim();
@@ -60,6 +78,7 @@ export function DmChatRoom({
     setText('');
     const replySnapshot = replyTo ? { id: replyTo.id, text: replyTo.text || 'Media', senderUid: replyTo.senderUid } : null;
     setReplyTo(null);
+
     try {
       const batch = writeBatch(db);
       const convoRef = doc(db, 'conversations', chatId);
@@ -81,18 +100,19 @@ export function DmChatRoom({
         createdAt: serverTimestamp(),
       });
       await batch.commit();
-      if (!isGroup && otherUser?.pushToken && me?.username) sendPush(otherUser.pushToken, `@${me.username}`, body || 'Sent media');
-    } catch { Alert.alert('Failed', 'Message could not be sent.'); }
+      if (otherUser?.expoPushToken && !(me?.mutedMsgChats?.[targetUid])) sendPush(otherUser.expoPushToken, me?.username || 'New Message', body || 'Sent a message');
+    } catch {
+      Alert.alert('Failed', 'Message could not be sent.');
+    }
   };
 
   const uploadToCloud = async (uri: string, type: 'image' | 'video' | 'audio') => {
     const data = new FormData();
-    const ext = type === 'video' ? 'mp4' : type === 'audio' ? 'm4a' : 'jpg';
-    const mime = type === 'video' ? 'video/mp4' : type === 'audio' ? 'audio/mp4' : 'image/jpeg';
-    data.append('file', { uri, type: mime, name: `dm_${Date.now()}.${ext}` } as any);
+    data.append('file', { uri, type: type === 'audio' ? 'audio/m4a' : type === 'video' ? 'video/mp4' : 'image/jpeg', name: `dm_${Date.now()}` } as any);
     data.append('upload_preset', PRESET);
-    const res = await fetch(`https://api.cloudinary.com/v1_1/${CLOUD}/${type === 'audio' ? 'video' : type}/upload`, { method: 'POST', body: data });
-    const j = await res.json();
+    const endpoint = type === 'image' ? 'image' : 'video';
+    const r = await fetch(`https://api.cloudinary.com/v1_1/${CLOUD}/${endpoint}/upload`, { method: 'POST', body: data });
+    const j = await r.json();
     if (j.secure_url) await sendMsg(j.secure_url, type);
   };
 
@@ -104,29 +124,34 @@ export function DmChatRoom({
 
   const startVoice = async () => {
     const perm = await AudioModule.requestRecordingPermissionsAsync();
-    if (!perm.granted) return Alert.alert('Microphone Needed', 'Allow microphone access to record voice messages.');
+    if (!perm.granted) return Alert.alert('Mic Permission', 'Please allow microphone access.');
     await recorder.prepareToRecordAsync();
     recorder.record();
     setRecording(true);
   };
 
   const stopVoice = async (send: boolean) => {
-    setRecording(false);
     await recorder.stop();
+    setRecording(false);
     if (send && recorder.uri) uploadToCloud(recorder.uri, 'audio').catch(() => Alert.alert('Failed', 'Voice upload failed.'));
   };
 
   const visibleMsgs = (msgs || []).filter((m: any) => !(Array.isArray(m.deletedFor) && m.deletedFor.includes(myUid)));
-    return (
+
+  return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
       <View style={[s.hdr, { borderBottomColor: c.border }]}>
         <TouchableOpacity onPress={onBack} hitSlop={10}><Ionicons name="arrow-back" size={24} color={c.text} /></TouchableOpacity>
         <TouchableOpacity onPress={() => !isGroup && targetUid && router.push(`/user/${targetUid}` as any)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-          <View>{dp ? <Image source={{ uri: dp }} style={s.av} /> : <View style={[s.av, s.ph]}><Ionicons name={isGroup ? 'people' : 'person'} size={18} color="#fff" /></View>}{online && <View style={[s.dot, { borderColor: c.background }]} />}</View>
+          <View>{dp ? <Image source={{ uri: dp }} style={s.av} /> : <View style={[s.av, s.ph]}><Ionicons name={isGroup ? 'people' : 'person'} size={18} color={BRAND_TEXT} /></View>}{online && <View style={[s.dot, { borderColor: c.background }]} />}</View>
           <View style={{ flex: 1 }}><Text style={{ fontSize: 16, fontWeight: '800', color: c.text }} numberOfLines={1}>{isGroup ? convo?.groupName : (otherUser?.username || targetName)}</Text><Text style={{ fontSize: 12, color: online ? '#10B981' : c.muted }}>{sub}</Text></View>
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => Alert.alert('Voice Call', 'Real-time calling infrastructure (Agora/WebRTC) needed.')} style={s.hIcon}><Ionicons name="call-outline" size={21} color={c.text} /></TouchableOpacity>
-        <TouchableOpacity onPress={() => Alert.alert('Video Call', 'Real-time calling infrastructure (Agora/WebRTC) needed.')} style={s.hIcon}><Ionicons name="videocam-outline" size={23} color={c.text} /></TouchableOpacity>
+        {!isGroup && (
+          <>
+            <TouchableOpacity disabled={callingBusy} onPress={() => initiateCall('voice')} style={s.hIcon}><Ionicons name="call-outline" size={21} color={c.text} /></TouchableOpacity>
+            <TouchableOpacity disabled={callingBusy} onPress={() => initiateCall('video')} style={s.hIcon}><Ionicons name="videocam-outline" size={23} color={c.text} /></TouchableOpacity>
+          </>
+        )}
         <TouchableOpacity onPress={() => setInfoOpen(true)} style={s.hIcon}><Ionicons name="information-circle-outline" size={23} color={c.text} /></TouchableOpacity>
       </View>
 
@@ -135,36 +160,29 @@ export function DmChatRoom({
         ListEmptyComponent={<Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>Say hi to start the conversation!</Text>}
         renderItem={({ item }) => {
           const mine = item.senderUid === myUid;
+          if (item.mediaType === 'call_event') {
+            const isMissed = item.callStatus === 'missed' || item.callStatus === 'declined';
+            return (
+              <TouchableOpacity
+                onPress={() => initiateCall(item.callType === 'video' ? 'video' : 'voice')}
+                style={[s.callCard, { backgroundColor: c.card, borderColor: c.border, alignSelf: mine ? 'flex-end' : 'flex-start' }]}
+              >
+                <Ionicons name={item.callType === 'video' ? 'videocam' : 'call'} size={18} color={isMissed ? '#EF4444' : c.accentText} />
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: isMissed ? '#EF4444' : c.text, fontWeight: '700', fontSize: 13 }}>{item.text}</Text>
+                  <Text style={{ color: c.muted, fontSize: 11 }}>Tap to call back</Text>
+                </View>
+              </TouchableOpacity>
+            );
+          }
           const reactList = item.reactions && Object.keys(item.reactions).length ? Object.values(item.reactions).join(' ') : item.reaction || '';
-          const reelId = item.sharedPostId || item.postId;
-          const isSharedReel = Boolean(reelId && item.mediaType === 'video');
-          const reelThumb = item.sharedThumbnail || (item.mediaUrl ? item.mediaUrl.replace(/\.[^/.]+$/, '.jpg') : '');
-
           return (
             <View style={{ alignItems: mine ? 'flex-end' : 'flex-start', marginBottom: 12 }}>
               {isGroup && !mine && <Text style={{ color: c.muted, fontSize: 11, marginBottom: 2 }}>@{item.senderName || 'user'}</Text>}
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <TouchableOpacity
-                  onPress={() => reelId && router.push(`/reels?startId=${reelId}` as any)}
-                  onLongPress={() => setMenuMsg(item)}
-                  activeOpacity={0.85}
-                  style={[s.bubble, mine ? { backgroundColor: chatColor } : { backgroundColor: c.card, borderWidth: 1, borderColor: c.border }]}
-                >
+                <TouchableOpacity onPress={() => item.postId && router.push(`/reels?startId=${item.postId}` as any)} onLongPress={() => setMenuMsg(item)} activeOpacity={0.85} style={[s.bubble, mine ? { backgroundColor: chatColor } : { backgroundColor: c.card, borderWidth: 1, borderColor: c.border }]}>
                   {!!item.replyTo && <View style={s.repBox}><Text style={{ color: mine ? '#eee' : c.muted, fontSize: 11 }} numberOfLines={1}>↩ {item.replyTo.text}</Text></View>}
-                  {item.mediaType === 'audio' && !!item.mediaUrl ? (
-                    <VoiceBubble uri={item.mediaUrl} mine={mine} textColor={c.text} />
-                  ) : isSharedReel ? (
-                    <View style={s.reelCard}>
-                      {!!reelThumb && <Image source={{ uri: reelThumb }} style={s.reelThumb} />}
-                      <View style={s.reelBadge}><Ionicons name="play" size={14} color="#fff" /><Text style={{ color: '#fff', fontSize: 10, fontWeight: '800' }}>REEL</Text></View>
-                      <View style={s.reelFoot}>
-                        <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }} numberOfLines={1}>@{item.sharedCreator || 'creator'}</Text>
-                        <Text style={{ color: BRAND, fontWeight: '800', fontSize: 11 }}>Watch Reel →</Text>
-                      </View>
-                    </View>
-                  ) : !!item.mediaUrl ? (
-                    <Image source={{ uri: item.mediaType === 'video' ? item.mediaUrl.replace(/\.mp4.*$/, '.jpg') : item.mediaUrl }} style={s.media} />
-                  ) : null}
+                  {item.mediaType === 'audio' && !!item.mediaUrl ? <VoiceBubble uri={item.mediaUrl} mine={mine} textColor={c.text} /> : !!item.mediaUrl ? <Image source={{ uri: item.mediaType === 'video' ? item.mediaUrl.replace(/\.mp4.*$/, '.jpg') : item.mediaUrl }} style={s.media} /> : null}
                   {!!item.text && <Text style={{ color: mine ? '#fff' : c.text, fontSize: 14 }}>{item.text}{item.editedAt ? ' (edited)' : ''}</Text>}
                   {!!reactList && <Text style={{ fontSize: 13, marginTop: 2 }}>{reactList}</Text>}
                 </TouchableOpacity>
@@ -212,6 +230,7 @@ export function DmChatRoom({
       )}
 
       <ChatInfoModal visible={infoOpen} onClose={() => setInfoOpen(false)} myUid={myUid} chatId={chatId} convo={convo} otherUser={otherUser} msgs={visibleMsgs} c={c} chatColor={chatColor} onChangeColor={setChatColor} onLeaveOrDelete={() => { updateDoc(doc(db, 'users', myUid), { hiddenChats: arrayUnion(targetUid || chatId) }); onBack(); }} />
+      {activeCall && <DmCallOverlayModal visible={!!activeCall} initialCall={activeCall} myUid={myUid} onClose={() => setActiveCall(null)} />}
     </View>
   );
 }
@@ -222,12 +241,9 @@ const s = StyleSheet.create({
   dot: { width: 12, height: 12, borderRadius: 6, backgroundColor: '#10B981', position: 'absolute', right: 0, bottom: 0, borderWidth: 2 },
   hIcon: { padding: 5 },
   bubble: { maxWidth: 245, borderRadius: 18, paddingHorizontal: 14, paddingVertical: 10 },
+  callCard: { flexDirection: 'row', alignItems: 'center', gap: 10, borderWidth: 1, borderRadius: 14, paddingHorizontal: 12, paddingVertical: 9, marginBottom: 12, minWidth: 190, maxWidth: 245 },
   repBox: { borderLeftWidth: 2, borderColor: 'rgba(255,255,255,0.6)', paddingLeft: 6, marginBottom: 4 },
   media: { width: 200, height: 210, borderRadius: 12, marginBottom: 4 },
-  reelCard: { width: 190, height: 240, borderRadius: 12, overflow: 'hidden', backgroundColor: '#111', marginBottom: 6, justifyContent: 'space-between' },
-  reelThumb: { ...StyleSheet.absoluteFillObject },
-  reelBadge: { flexDirection: 'row', alignItems: 'center', gap: 4, alignSelf: 'flex-start', margin: 8, backgroundColor: 'rgba(0,0,0,0.65)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 8 },
-  reelFoot: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 8, backgroundColor: 'rgba(0,0,0,0.65)' },
   reactBar: { flexDirection: 'row', justifyContent: 'space-around', alignItems: 'center', marginHorizontal: 12, marginBottom: 8, paddingVertical: 8, borderRadius: 24, borderWidth: 1 },
   repBanner: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 7 },
   inpBar: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: 0.5 },
