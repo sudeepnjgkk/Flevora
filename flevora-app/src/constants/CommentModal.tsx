@@ -15,6 +15,7 @@ import { useTheme, BRAND, BRAND_TEXT } from './theme';
 import { sendNotification } from './notify';
 import { AnimatedLikeButton } from './LikeComponents';
 import { CommentActionMenu, CommentLikesModal, CommentReportModal, CommentSettingsModal } from './CommentExtras';
+import { canUserMentionOrTag, checkKeywordContentFilter, isRestrictedBetween } from './privacySystem';
 
 const EMOJIS = ['❤️', '🙌', '🔥', '👏', '😢', '😍', '😮', '😂'];
 const CLOUD = 'faqfo0lu';
@@ -30,7 +31,7 @@ const relTime = (ts: any) => {
 const getMs = (ts: any) => (ts?.toMillis ? ts.toMillis() : typeof ts === 'number' ? ts : Date.now());
 
 const CommentItemRow = memo(function CommentItemRow({
-  item, u, uid, c, expanded, onToggleExpand, onReply, onMenu, onLike, onOpenLikes, onOpenUser,
+  item, u, uid, c, expanded, isRestrictedComment, onToggleExpand, onReply, onMenu, onLike, onOpenLikes, onOpenUser,
 }: any) {
   const liked = (item.likes || []).includes(uid);
   const reps: any[] = Array.isArray(item.replies) ? item.replies : [];
@@ -40,7 +41,7 @@ const CommentItemRow = memo(function CommentItemRow({
   const renderText = (txt: string) =>
     txt.split(/(@[a-zA-Z0-9._]+)/g).map((part, i) =>
       part.startsWith('@') ? (
-        <Text key={i} style={{ color: BRAND, fontWeight: '700' }} onPress={() => onOpenUser(part.slice(1).toLowerCase(), true)}>
+        <Text key={i} style={{ color: c.accentText || BRAND, fontWeight: '700' }} onPress={() => onOpenUser(part.slice(1).toLowerCase(), true)}>
           {part}
         </Text>
       ) : (
@@ -49,7 +50,7 @@ const CommentItemRow = memo(function CommentItemRow({
     );
 
   return (
-    <View style={s.cmtWrap}>
+    <View style={[s.cmtWrap, isRestrictedComment && { opacity: 0.72 }]}>
       <TouchableOpacity style={s.cmtRow} onLongPress={() => onMenu(item)} activeOpacity={0.9}>
         <TouchableOpacity onPress={() => onOpenUser(item.uid)}>
           {u?.photoUrl || u?.avatar ? (
@@ -67,7 +68,8 @@ const CommentItemRow = memo(function CommentItemRow({
             </TouchableOpacity>
             {(u?.isVerified || u?.verified) && <Ionicons name="checkmark-circle" size={13} color="#3B82F6" />}
             <Text style={{ color: c.muted, fontSize: 11 }}>{relTime(item.createdAt)}</Text>
-            {item.isPinned && <Text style={{ color: BRAND, fontSize: 10, fontWeight: '800' }}>Pinned</Text>}
+            {item.isPinned && <Text style={{ color: c.accentText || BRAND, fontSize: 10, fontWeight: '800' }}>Pinned</Text>}
+            {isRestrictedComment && <Text style={{ color: '#F59E0B', fontSize: 10, fontWeight: '800' }}>Restricted</Text>}
             {!!item.editedAt && <Text style={{ color: c.muted, fontSize: 10 }}>(edited)</Text>}
           </View>
           {!!item.text && <Text style={{ color: c.text, fontSize: 14, marginTop: 2 }}>{renderText(item.text)}</Text>}
@@ -110,7 +112,7 @@ const CommentItemRow = memo(function CommentItemRow({
 
       {reps.length > 2 && (
         <TouchableOpacity onPress={() => onToggleExpand(item.id)} style={{ marginLeft: 44, marginTop: 4 }}>
-          <Text style={{ color: BRAND, fontSize: 12, fontWeight: '700' }}>
+          <Text style={{ color: c.accentText || BRAND, fontSize: 12, fontWeight: '700' }}>
             {showAll ? 'Hide replies' : `View all ${reps.length} replies`}
           </Text>
         </TouchableOpacity>
@@ -118,6 +120,7 @@ const CommentItemRow = memo(function CommentItemRow({
     </View>
   );
 });
+
 export function CommentModal({ postId, post, onClose }: { postId: string | null; post?: any; onClose: () => void }) {
   const { c } = useTheme();
   const router = useRouter();
@@ -189,29 +192,49 @@ export function CommentModal({ postId, post, onClose }: { postId: string | null;
   const owner = usersMap[post?.uid] || {};
   const isPostOwner = !!uid && post?.uid === uid;
   const blocked = (me.blockedUsers || []).includes(post?.uid) || (owner.blockedUsers || []).includes(uid);
-  const policy = post?.commentsDisabled ? 'off' : (post?.commentPolicy || 'everyone');
-  const canComment = !blocked && (isPostOwner || policy === 'everyone' || (policy === 'followers' && (owner.followers || []).includes(uid)) || (policy === 'following' && (owner.following || []).includes(uid)));
+  const policy = post?.commentsDisabled ? 'off' : (post?.commentPolicy || owner?.commentsControl || 'everyone');
+  const canComment = !blocked && (
+    isPostOwner ||
+    policy === 'everyone' ||
+    (policy === 'followers' && (owner.followers || []).includes(uid)) ||
+    (policy === 'following' && (owner.following || []).includes(uid))
+  );
 
   const mentionMatch = text.match(/@([a-zA-Z0-9._]*)$/);
   const mentionSuggestions = useMemo(() => {
     if (!mentionMatch) return [];
     const q = mentionMatch[1].toLowerCase();
-    return Object.values(usersMap).filter((u: any) => u.id !== uid && !(me.blockedUsers || []).includes(u.id) && (u.username || '').toLowerCase().includes(q)).slice(0, 5);
+    return Object.values(usersMap)
+      .filter((u: any) =>
+        u.id !== uid &&
+        !(me.blockedUsers || []).includes(u.id) &&
+        canUserMentionOrTag(u, uid, 'mention') &&
+        (u.username || '').toLowerCase().includes(q)
+      )
+      .slice(0, 5);
   }, [text, usersMap, uid, me.blockedUsers]);
 
   const visibleComments = useMemo(() => {
+    const ownerHiddenWords = Array.isArray(owner?.hiddenWords) ? owner.hiddenWords : [];
+    const myHiddenWords = Array.isArray(me?.hiddenWords) ? me.hiddenWords : [];
+    const combinedWords = Array.from(new Set([...ownerHiddenWords, ...myHiddenWords]));
+    const spamFilterOn = owner?.keywordSpamFilter !== false || me?.keywordSpamFilter !== false;
+
     const filtered = comments.filter((cm) => {
       if ((me.blockedUsers || []).includes(cm.uid) || (usersMap[cm.uid]?.blockedUsers || []).includes(uid)) return false;
+      if (isRestrictedBetween(owner, cm.uid) && !isPostOwner && cm.uid !== uid) return false;
       if (cm.isHidden && !isPostOwner) return false;
       if (cm.isHidden && isPostOwner && !showHidden) return false;
-      if (Array.isArray(me.hiddenWords) && me.hiddenWords.some((w: string) => w && (cm.text || '').toLowerCase().includes(w.toLowerCase()))) return false;
+      if (cm.uid !== uid && checkKeywordContentFilter(cm.text || '', combinedWords, spamFilterOn).filtered) {
+        return isPostOwner && showHidden;
+      }
       return true;
     });
     return [...filtered].sort((a, b) => {
       const pinDiff = (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0);
       return pinDiff !== 0 ? pinDiff : getMs(a.createdAt) - getMs(b.createdAt);
     });
-  }, [comments, me.blockedUsers, usersMap, uid, isPostOwner, showHidden]);
+  }, [comments, me.blockedUsers, me.hiddenWords, me.keywordSpamFilter, owner, usersMap, uid, isPostOwner, showHidden]);
 
   const submit = async (customText?: string, mediaUrl = '') => {
     const body = (customText ?? text).trim();
@@ -232,18 +255,22 @@ export function CommentModal({ postId, post, onClose }: { postId: string | null;
       } else if (replyParent) {
         const rep = { id: `r_${Date.now()}`, uid, username: uname, text: body, likes: [], createdAt: Date.now() };
         await updateDoc(doc(db, 'posts', postId, 'comments', replyParent.id), { replies: arrayUnion(rep) });
-        sendNotification({ toUid: replyParent.uid, fromUid: uid, fromUsername: uname, type: 'reply', message: `replied: ${body.slice(0, 60)}`, postId, commentId: replyParent.id });
+        if (!isRestrictedBetween(usersMap[replyParent.uid], uid)) {
+          sendNotification({ toUid: replyParent.uid, fromUid: uid, fromUsername: uname, type: 'reply', message: `replied: ${body.slice(0, 60)}`, postId, commentId: replyParent.id });
+        }
         setReplyParent(null); setText('');
       } else {
         setText('');
         const ref = await addDoc(collection(db, 'posts', postId, 'comments'), { uid, username: uname, text: body, mediaUrl, likes: [], replies: [], isPinned: false, isHidden: false, createdAt: serverTimestamp() });
         updateDoc(doc(db, 'posts', postId), { commentsCount: increment(1) }).catch(() => {});
-        if (post?.uid) sendNotification({ toUid: post.uid, fromUid: uid, fromUsername: uname, type: 'comment', message: `commented: ${body.slice(0, 60) || 'Photo'}`, postId, commentId: ref.id });
+        if (post?.uid && !isRestrictedBetween(owner, uid)) {
+          sendNotification({ toUid: post.uid, fromUid: uid, fromUsername: uname, type: 'comment', message: `commented: ${body.slice(0, 60) || 'Photo'}`, postId, commentId: ref.id });
+        }
       }
       const seen = new Set<string>();
       (body.match(/@[a-zA-Z0-9._]+/g) || []).forEach((m) => {
         const target = Object.values(usersMap).find((u: any) => (u.username || '').toLowerCase() === m.slice(1).toLowerCase());
-        if (target && !seen.has(target.id)) {
+        if (target && !seen.has(target.id) && canUserMentionOrTag(target, uid, 'mention') && !isRestrictedBetween(target, uid)) {
           seen.add(target.id);
           sendNotification({ toUid: target.id, fromUid: uid, fromUsername: uname, type: 'mention', message: `mentioned you in a comment: ${body.slice(0, 50)}`, postId });
         }
@@ -275,9 +302,11 @@ export function CommentModal({ postId, post, onClose }: { postId: string | null;
     } else {
       const liked = (item.likes || []).includes(uid);
       await updateDoc(doc(db, 'posts', postId, 'comments', item.id), { likes: liked ? arrayRemove(uid) : arrayUnion(uid) }).catch(() => {});
-      if (!liked) sendNotification({ toUid: item.uid, fromUid: uid, fromUsername: me.username || 'user', type: 'like', message: 'liked your comment.', postId, commentId: item.id });
+      if (!liked && !isRestrictedBetween(usersMap[item.uid], uid)) {
+        sendNotification({ toUid: item.uid, fromUid: uid, fromUsername: me.username || 'user', type: 'like', message: 'liked your comment.', postId, commentId: item.id });
+      }
     }
-  }, [postId, uid, me.username]);
+  }, [postId, uid, me.username, usersMap]);
 
   const handlePin = async (cm: any) => {
     if (!postId) return;
@@ -315,18 +344,18 @@ export function CommentModal({ postId, post, onClose }: { postId: string | null;
           <View style={[s.hdr, { borderBottomColor: c.border }]}>
             <Text style={{ color: c.text, fontSize: 16, fontWeight: '800' }}>Comments ({post?.commentsCount ?? comments.length})</Text>
             <View style={{ flexDirection: 'row', gap: 12, alignItems: 'center' }}>
-              {isPostOwner && <TouchableOpacity onPress={() => setShowHidden((v) => !v)}><Text style={{ color: BRAND, fontSize: 12, fontWeight: '700' }}>{showHidden ? 'Hide hidden' : 'Hidden'}</Text></TouchableOpacity>}
+              {isPostOwner && <TouchableOpacity onPress={() => setShowHidden((v) => !v)}><Text style={{ color: c.accentText || BRAND, fontSize: 12, fontWeight: '700' }}>{showHidden ? 'Hide filtered' : 'Filtered'}</Text></TouchableOpacity>}
               {isPostOwner && <TouchableOpacity onPress={() => setSettingsOpen(true)}><Ionicons name="settings-outline" size={20} color={c.text} /></TouchableOpacity>}
               <TouchableOpacity onPress={onClose}><Ionicons name="close" size={24} color={c.text} /></TouchableOpacity>
             </View>
           </View>
 
           {initialLoading ? (
-            <ActivityIndicator size="large" color={BRAND} style={{ flex: 1 }} />
+            <ActivityIndicator size="large" color={c.accentText || BRAND} style={{ flex: 1 }} />
           ) : err ? (
             <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
               <Text style={{ color: c.muted }}>Failed to load comments</Text>
-              <TouchableOpacity onPress={() => setLim((n) => n + 1)} style={{ marginTop: 10 }}><Text style={{ color: BRAND, fontWeight: '700' }}>Retry</Text></TouchableOpacity>
+              <TouchableOpacity onPress={() => setLim((n) => n + 1)} style={{ marginTop: 10 }}><Text style={{ color: c.accentText || BRAND, fontWeight: '700' }}>Retry</Text></TouchableOpacity>
             </View>
           ) : (
             <FlatList
@@ -339,11 +368,12 @@ export function CommentModal({ postId, post, onClose }: { postId: string | null;
               }}
               onEndReachedThreshold={0.4}
               ListEmptyComponent={<Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>No comments yet. Be the first!</Text>}
-              ListFooterComponent={loadingMore ? <ActivityIndicator size="small" color={BRAND} style={{ marginVertical: 10 }} /> : null}
+              ListFooterComponent={loadingMore ? <ActivityIndicator size="small" color={c.accentText || BRAND} style={{ marginVertical: 10 }} /> : null}
               renderItem={({ item }) => (
                 <CommentItemRow
                   item={item} u={usersMap[item.uid]} uid={uid} c={c}
                   expanded={!!expanded[item.id]}
+                  isRestrictedComment={isPostOwner && isRestrictedBetween(owner, item.uid)}
                   onToggleExpand={(id: string) => setExpanded((e) => ({ ...e, [id]: !e[id] }))}
                   onReply={(cm: any) => { setReplyParent(cm); setEditTarget(null); }}
                   onMenu={setMenuTarget} onLike={toggleLike} onOpenLikes={setLikesUids} onOpenUser={openUser}
@@ -374,7 +404,7 @@ export function CommentModal({ postId, post, onClose }: { postId: string | null;
             {me.photoUrl ? <Image source={{ uri: me.photoUrl }} style={s.miniAv} /> : null}
             <TextInput value={text} onChangeText={setText} onSubmitEditing={() => submit()} editable={canComment || !!editTarget} placeholder={canComment ? 'Add a comment...' : 'Comments restricted'} placeholderTextColor={c.muted} style={[s.inp, { color: c.text, backgroundColor: c.background }]} />
             <TouchableOpacity onPress={pickPhoto}><Ionicons name="image-outline" size={22} color={c.text} /></TouchableOpacity>
-            <TouchableOpacity onPress={() => submit()} disabled={sending}><Ionicons name="send" size={21} color={sending ? c.muted : BRAND} /></TouchableOpacity>
+            <TouchableOpacity onPress={() => submit()} disabled={sending}><Ionicons name="send" size={21} color={sending ? c.muted : (c.accentText || BRAND)} /></TouchableOpacity>
           </View>
         </View>
       </KeyboardAvoidingView>
@@ -404,4 +434,3 @@ const s = StyleSheet.create({
   miniAv: { width: 28, height: 28, borderRadius: 14 },
   inp: { flex: 1, borderRadius: 22, paddingHorizontal: 14, paddingVertical: 8, fontSize: 14 },
 });
-                                                                 
