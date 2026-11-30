@@ -24,19 +24,24 @@ export function AnimatedLikeButton({
 
   const triggerPress = () => {
     if (!reduceMotion) {
-      scale.setValue(liked ? 0.85 : 1.28);
+      scale.setValue(liked ? 0.85 : 1.25);
       Animated.spring(scale, {
         toValue: 1,
         friction: 5,
         tension: 180,
-        useNativeDriver: true,
+        useNativeDriver: false,
       }).start();
     }
-    onPress();
+    onPress?.();
   };
 
   return (
-    <TouchableOpacity onPress={triggerPress} accessibilityRole="button" accessibilityLabel={liked ? 'Unlike' : 'Like'}>
+    <TouchableOpacity
+      onPress={triggerPress}
+      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+      accessibilityRole="button"
+      accessibilityLabel={liked ? 'Unlike' : 'Like'}
+    >
       <Animated.View style={{ transform: [{ scale }] }}>
         <Ionicons
           name={liked ? 'heart' : 'heart-outline'}
@@ -72,8 +77,8 @@ export function DoubleTapHeartOverlay({
     scale.setValue(0.4);
     opacity.setValue(1);
     Animated.sequence([
-      Animated.spring(scale, { toValue: 1.15, friction: 5, tension: 160, useNativeDriver: true }),
-      Animated.timing(opacity, { toValue: 0, duration: 260, delay: 140, useNativeDriver: true }),
+      Animated.spring(scale, { toValue: 1.15, friction: 5, tension: 160, useNativeDriver: false }),
+      Animated.timing(opacity, { toValue: 0, duration: 260, delay: 140, useNativeDriver: false }),
     ]).start();
   };
 
@@ -83,7 +88,7 @@ export function DoubleTapHeartOverlay({
       if (timerRef.current) { clearTimeout(timerRef.current); timerRef.current = null; }
       lastTapRef.current = 0;
       playHeartBurst();
-      onDoubleTap();
+      onDoubleTap?.();
     } else {
       lastTapRef.current = now;
       if (onSingleTap) {
