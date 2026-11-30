@@ -13,14 +13,17 @@ export class ErrorBoundary extends React.Component<
     return {
       hasError: true,
       errorMsg: error?.message ? String(error.message) : String(error || 'Unknown error'),
+      stack: error?.stack ? String(error.stack).slice(0, 700) : '',
     };
   }
 
   componentDidCatch(error: any, info: any) {
+    const jsStack = error?.stack ? `JS:\n${String(error.stack).slice(0, 450)}` : '';
+    const compStack = info?.componentStack ? `\nUI:\n${String(info.componentStack).trim().slice(0, 350)}` : '';
     this.setState({
       hasError: true,
       errorMsg: error?.message ? String(error.message) : String(error || 'Unknown error'),
-      stack: info?.componentStack ? String(info.componentStack).trim().slice(0, 600) : '',
+      stack: `${jsStack}${compStack}`,
     });
   }
 
@@ -50,9 +53,9 @@ const styles = StyleSheet.create({
   box: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: '#FFFFFF' },
   title: { fontSize: 20, fontWeight: '800', color: '#111827', marginBottom: 8 },
   sub: { fontSize: 14, color: '#6B7280', textAlign: 'center', marginBottom: 14 },
-  errBox: { maxHeight: 220, width: '100%', backgroundColor: '#FEF2F2', borderRadius: 10, borderWidth: 1, borderColor: '#FECACA', marginBottom: 16 },
+  errBox: { maxHeight: 260, width: '100%', backgroundColor: '#FEF2F2', borderRadius: 10, borderWidth: 1, borderColor: '#FECACA', marginBottom: 16 },
   errTxt: { fontSize: 13, fontWeight: '700', color: '#B91C1C', textAlign: 'center', marginBottom: 6 },
-  stackTxt: { fontSize: 11, color: '#7F1D1D', textAlign: 'left' },
+  stackTxt: { fontSize: 10, color: '#7F1D1D', textAlign: 'left' },
   btn: { backgroundColor: BRAND, paddingHorizontal: 22, paddingVertical: 12, borderRadius: 12 },
   btnTxt: { color: '#111827', fontWeight: '700' },
 });
