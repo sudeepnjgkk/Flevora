@@ -5,10 +5,13 @@ import { collection, onSnapshot, addDoc, doc, getDoc, updateDoc, increment, serv
 import { auth, db } from '../config';
 import { useTheme, BRAND, BRAND_TEXT } from './theme';
 import { STORY_TTL_MS } from './storiesCapabilities';
+import { canUserMessageTarget } from './privacySystem';
+import { isBlockedBetween } from './searchHelpers';
 
 export function ShareModal({ visible, post, onClose }: { visible?: boolean; post: any | null; onClose: () => void }) {
   const { c } = useTheme();
   const uid = auth.currentUser?.uid || '';
+  const [me, setMe] = useState<any>(null);
   const [users, setUsers] = useState<any[]>([]);
   const [selectedUids, setSelectedUids] = useState<string[]>([]);
   const [q, setQ] = useState('');
@@ -20,16 +23,28 @@ export function ShareModal({ visible, post, onClose }: { visible?: boolean; post
       return;
     }
     return onSnapshot(collection(db, 'users'), (s) => {
-      setUsers(s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((u) => u.id !== uid));
+      const list = s.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const myDoc = list.find((u) => u.id === uid) || null;
+      setMe(myDoc);
+      setUsers(list.filter((u) => u.id !== uid && !isBlockedBetween(myDoc, u, uid) && !['deleted', 'suspended', 'deactivated'].includes(u.status)));
     }, () => {});
   }, [isOpen, uid]);
 
-  const toggleSelect = (targetUid: string) => {
-    setSelectedUids((prev) => (prev.includes(targetUid) ? prev.filter((x) => x !== targetUid) : [...prev, targetUid]));
+  const toggleSelect = (target: any) => {
+    const check = canUserMessageTarget(target, me, uid);
+    if (!check.allowed) {
+      Alert.alert('Cannot Share', check.reason || 'Messaging restricted.');
+      return;
+    }
+    setSelectedUids((prev) => (prev.includes(target.id) ? prev.filter((x) => x !== target.id) : [...prev, target.id]));
   };
 
   const sendSelected = async () => {
     if (!uid || !post || selectedUids.length === 0) return;
+    if (post.isPrivate || post.audience === 'closeFriends') {
+      Alert.alert('Private Content', 'Private or Close Friends content cannot be forwarded to others.');
+      return;
+    }
     const isLive = post.mediaType === 'live' || Boolean(post.liveId);
     const liveLink = isLive ? `flevora://live/${post.liveId || post.id}` : '';
     await Promise.all(
@@ -55,16 +70,16 @@ export function ShareModal({ visible, post, onClose }: { visible?: boolean; post
 
   const addToStory = async () => {
     if (!uid || !post) return;
-    if (post.isPrivate || post.allowReshare === false) {
+    if (post.isPrivate || post.allowReshare === false || post.audience === 'closeFriends') {
       return Alert.alert('Not Allowed', 'This content cannot be shared to Story.');
     }
     try {
       const meSnap = await getDoc(doc(db, 'users', uid));
-      const me = meSnap.data() || {};
+      const m = meSnap.data() || {};
       await addDoc(collection(db, 'stories'), {
         uid,
-        username: me.username || 'user',
-        userPhoto: me.photoUrl || me.avatar || '',
+        username: m.username || 'user',
+        userPhoto: m.photoUrl || m.avatar || '',
         mediaUrl: post.mediaUrl || '',
         mediaType: post.mediaType === 'video' ? 'video' : 'image',
         textOverlay: post.username ? `Shared from @${post.username}` : '',
@@ -104,7 +119,7 @@ export function ShareModal({ visible, post, onClose }: { visible?: boolean; post
             renderItem={({ item }) => {
               const picked = selectedUids.includes(item.id);
               return (
-                <TouchableOpacity style={styles.user} onPress={() => toggleSelect(item.id)}>
+                <TouchableOpacity style={styles.user} onPress={() => toggleSelect(item)}>
                   <View>
                     {item.photoUrl || item.avatar ? <Image source={{ uri: item.photoUrl || item.avatar }} style={[styles.av, picked && { borderWidth: 2.5, borderColor: BRAND }]} /> : (
                       <View style={[styles.av, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }, picked && { borderWidth: 2.5, borderColor: '#fff' }]}>
@@ -129,12 +144,20 @@ export function ShareModal({ visible, post, onClose }: { visible?: boolean; post
           )}
           {!!post?.mediaUrl && !post?.expiresAt && !isLive && (
             <TouchableOpacity style={[styles.extBtn, { borderTopColor: c.border }]} onPress={addToStory}>
-              <Ionicons name="add-circle-outline" size={20} color={BRAND} />
+              <Ionicons name="add-circle-outline" size={20} color={c.accentText} />
               <Text style={{ color: c.text, fontWeight: '700' }}>Add to Your Story</Text>
             </TouchableOpacity>
           )}
-          <TouchableOpacity style={[styles.extBtn, { borderTopColor: c.border }]} onPress={() => Share.share({ message: `${post?.caption || 'Check this on Flevora!'} ${shareUrl}` })}>
-            <Ionicons name="share-social-outline" size={20} color={BRAND} />
+          <TouchableOpacity
+            style={[styles.extBtn, { borderTopColor: c.border }]}
+            onPress={() => {
+              if (post?.isPrivate || post?.audience === 'closeFriends') {
+                return Alert.alert('Private Content', 'Private content cannot be shared externally.');
+              }
+              Share.share({ message: `${post?.caption || 'Check this on Flevora!'} ${shareUrl}` });
+            }}
+          >
+            <Ionicons name="share-social-outline" size={20} color={c.accentText} />
             <Text style={{ color: c.text, fontWeight: '700' }}>Share to WhatsApp / Other Apps</Text>
           </TouchableOpacity>
         </View>
