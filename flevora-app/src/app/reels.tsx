@@ -67,7 +67,8 @@ function ReelItem({
   const viewedRef = useRef(false);
   const likeBusyRef = useRef(false);
 
-  const player = useVideoPlayer(item.mediaUrl, (p) => {
+  const mediaUri = item.mediaUrl || (Array.isArray(item.media) ? item.media[0] : '') || '';
+  const player = useVideoPlayer(mediaUri, (p) => {
     p.loop = !autoScroll;
     p.preservesPitch = true;
     p.timeUpdateEventInterval = 0.5;
@@ -87,6 +88,7 @@ function ReelItem({
   }, [me?.savedPosts, item.id]);
 
   useEffect(() => {
+    if (typeof player?.addListener !== 'function') return;
     const s1 = player.addListener('statusChange', ({ status }) => {
       setBuffering(status === 'loading');
       setVideoErr(status === 'error');
@@ -95,12 +97,12 @@ function ReelItem({
     const s2 = player.addListener('timeUpdate', ({ currentTime }) => {
       const dur = player.duration || item.duration || 1;
       setProgressRatio(Math.min(1, Math.max(0, currentTime / dur)));
-      if (!viewedRef.current && currentTime >= 2 && active && focused && appActive) {
+      if (!viewedRef.current && currentTime >= 2 && active && focused && appActive && typeof recordDeduplicatedReelView === 'function') {
         viewedRef.current = true;
         recordDeduplicatedReelView(item.id, uid, item.uid);
       }
     });
-    return () => { s1.remove(); s2.remove(); };
+    return () => { s1?.remove?.(); s2?.remove?.(); };
   }, [player, active, focused, appActive, item.id, item.uid, item.duration, uid, baseSpeed]);
 
   useEffect(() => {
@@ -113,19 +115,20 @@ function ReelItem({
     }
   }, [active, focused, appActive, paused, baseSpeed]);
 
-  useEffect(() => { player.loop = !autoScroll; }, [autoScroll]);
-  useEffect(() => { player.playbackRate = hold2x ? 2 : speed; }, [speed, hold2x]);
-  useEffect(() => { player.muted = muted; }, [muted]);
+  useEffect(() => { if (player) player.loop = !autoScroll; }, [autoScroll, player]);
+  useEffect(() => { if (player) player.playbackRate = hold2x ? 2 : speed; }, [speed, hold2x, player]);
+  useEffect(() => { if (player) player.muted = muted; }, [muted, player]);
   useEffect(() => {
-    if (!autoScroll || !active || !focused) return;
+    if (!autoScroll || !active || !focused || typeof player?.addListener !== 'function') return;
     const sub = player.addListener('playToEnd', () => onNextReel?.());
-    return () => sub.remove();
-  }, [autoScroll, active, focused]);
+    return () => sub?.remove?.();
+  }, [autoScroll, active, focused, player]);
 
   useEffect(() => {
+    if (!player) return;
     if (focused && appActive && active && !paused) player.play();
     else player.pause();
-  }, [focused, appActive, active, paused]);
+  }, [focused, appActive, active, paused, player]);
 
   const isOwner = !!uid && item.uid === uid;
   const following = Array.isArray(me?.following) && me.following.includes(item.uid);
@@ -133,8 +136,8 @@ function ReelItem({
   const myThought = item.repostThoughts?.[uid] || '';
   const myAv = me?.photoUrl || me?.avatar || '';
   const ownerAv = owner?.photoUrl || owner?.avatar || item.avatar || '';
-  const audioMeta = getAudioMeta(item, owner);
-  const filterPreset = REEL_FILTERS.find((f) => f.name === item.filter);
+  const audioMeta = typeof getAudioMeta === 'function' ? getAudioMeta(item, owner) : { title: 'Original Audio', artist: owner?.username || 'creator' };
+  const filterPreset = Array.isArray(REEL_FILTERS) ? REEL_FILTERS.find((f) => f.name === item.filter) : undefined;
 
   const triggerLike = async (forceLike = false) => {
     if (screenLocked || likeBusyRef.current) return;
@@ -203,19 +206,22 @@ function ReelItem({
     await updateDoc(doc(db, 'users', item.uid), { followers: following ? arrayRemove(uid) : arrayUnion(uid) }).catch(() => {});
   };
 
-  const renderCaption = (txt: string) => (
-    <Text style={s.capTxt} numberOfLines={2}>
-      {txt.split(/([@#][a-zA-Z0-9._]+)/g).map((part, idx) =>
-        part.startsWith('#') ? (
-          <Text key={idx} style={{ color: BRAND, fontWeight: '700' }} onPress={() => !screenLocked && router.navigate({ pathname: '/explore', params: { q: part } } as any)}>{part}</Text>
-        ) : part.startsWith('@') ? (
-          <Text key={idx} style={{ color: '#93C5FD', fontWeight: '700' }} onPress={() => !screenLocked && router.navigate({ pathname: '/explore', params: { q: part.slice(1) } } as any)}>{part}</Text>
-        ) : (
-          <Text key={idx}>{part}</Text>
-        )
-      )}
-    </Text>
-  );
+  const renderCaption = (txt: any) => {
+    const str = typeof txt === 'string' ? txt : String(txt || '');
+    return (
+      <Text style={s.capTxt} numberOfLines={2}>
+        {str.split(/([@#][a-zA-Z0-9._]+)/g).map((part, idx) =>
+          part.startsWith('#') ? (
+            <Text key={idx} style={{ color: BRAND, fontWeight: '700' }} onPress={() => !screenLocked && router.navigate({ pathname: '/explore', params: { q: part } } as any)}>{part}</Text>
+          ) : part.startsWith('@') ? (
+            <Text key={idx} style={{ color: '#93C5FD', fontWeight: '700' }} onPress={() => !screenLocked && router.navigate({ pathname: '/explore', params: { q: part.slice(1) } } as any)}>{part}</Text>
+          ) : (
+            <Text key={idx}>{part}</Text>
+          )
+        )}
+      </Text>
+    );
+  };
     return (
     <View style={s.reel}>
       <VideoView player={player} style={StyleSheet.absoluteFill} surfaceType="textureView" nativeControls={false} contentFit="cover" />
@@ -236,7 +242,7 @@ function ReelItem({
         <View style={[s.centerIcon, { alignItems: 'center', backgroundColor: 'rgba(0,0,0,0.75)', padding: 16, borderRadius: 14 }]}>
           <Ionicons name="alert-circle-outline" size={34} color="#EF4444" />
           <Text style={{ color: '#fff', fontWeight: '700', marginTop: 6 }}>Video failed to load</Text>
-          <TouchableOpacity onPress={() => { setVideoErr(false); setBuffering(true); player.replace(item.mediaUrl); }} style={{ marginTop: 8, backgroundColor: BRAND, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 8 }}>
+          <TouchableOpacity onPress={() => { setVideoErr(false); setBuffering(true); player.replace(mediaUri); }} style={{ marginTop: 8, backgroundColor: BRAND, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 8 }}>
             <Text style={{ color: '#111', fontWeight: '800' }}>Retry</Text>
           </TouchableOpacity>
         </View>
@@ -292,7 +298,7 @@ function ReelItem({
             <View style={s.actBtn}>
               <AnimatedLikeButton liked={liked} onPress={() => triggerLike(false)} size={30} inactiveColor="#fff" />
               <TouchableOpacity onPress={onLikes} hitSlop={8}>
-                <Text style={s.actTxt}>{item.hideLikeCount && !isOwner ? 'Likes' : formatLikeCount(likeCount)}</Text>
+                <Text style={s.actTxt}>{item.hideLikeCount && !isOwner ? 'Likes' : (typeof formatLikeCount === 'function' ? formatLikeCount(likeCount) : String(likeCount))}</Text>
               </TouchableOpacity>
             </View>
             <TouchableOpacity onPress={onComment} style={s.actBtn} hitSlop={8}><Ionicons name="chatbubble-outline" size={28} color="#fff" /><Text style={s.actTxt}>{item.commentsCount || 0}</Text></TouchableOpacity>
@@ -392,11 +398,11 @@ export default function ReelsScreen() {
   const shownReels = useMemo(() => {
     const filtered = reels.filter((r) => {
       if (hiddenIds.has(r.id)) return false;
-      if (!canViewReelExtended(r, usersMap[r.uid], me, uid)) return false;
+      if (typeof canViewReelExtended === 'function' && !canViewReelExtended(r, usersMap[r.uid], me, uid)) return false;
       if (feedTab === 'following') return Array.isArray(me?.following) && me.following.includes(r.uid);
       return true;
     });
-    if (feedTab === 'forYou' && !startId) return rankReelsForYou(filtered, me);
+    if (feedTab === 'forYou' && !startId && typeof rankReelsForYou === 'function') return rankReelsForYou(filtered, me);
     return filtered;
   }, [reels, usersMap, me, uid, feedTab, startId]);
 
