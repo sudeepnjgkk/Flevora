@@ -22,7 +22,7 @@ const W = Dimensions.get('window').width;
 
 const formatTime = (ts: any) => {
   const date = typeof ts?.toDate === 'function' ? ts.toDate() : null;
-  if (!date) return 'Just now';
+  if (!date || typeof date.getTime !== 'function') return 'Just now';
   const diff = Math.floor((Date.now() - date.getTime()) / 60000);
   if (diff < 1) return 'Just now';
   if (diff < 60) return `${diff}m ago`;
@@ -172,93 +172,103 @@ export default function HomeScreen() {
         onEndReachedThreshold={0.4}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setTimeout(() => setRefreshing(false), 600); }} />}
         renderItem={({ item }) => {
-          const owner = userMap[item.uid];
-          const dp = owner?.photoUrl || owner?.avatar || item.avatar || '';
-          const uname = owner?.username || item.username || 'user';
-          const userStories = stories.filter((st) => st.uid === item.uid);
-          const hasStory = userStories.length > 0;
-          const liked = Array.isArray(item.likes) && item.likes.includes(uid);
-          const saved = Array.isArray(me?.savedPosts) && me.savedPosts.includes(item.id);
-          const repostsArr = Array.isArray(item.reposts) ? item.reposts : [];
-          const myFollowing = Array.isArray(me?.following) ? me.following : [];
-          const reposted = repostsArr.includes(uid);
-          const reposterFriendUid = repostsArr.find((rUid: string) => rUid !== uid && myFollowing.includes(rUid));
-          const mediaArr: string[] = Array.isArray(item.media) && item.media.length > 0 ? item.media : [item.mediaUrl].filter(Boolean);
+          try {
+            const owner = userMap[item.uid];
+            const dp = owner?.photoUrl || owner?.avatar || item.avatar || '';
+            const uname = owner?.username || item.username || 'user';
+            const userStories = Array.isArray(stories) ? stories.filter((st) => st.uid === item.uid) : [];
+            const hasStory = userStories.length > 0;
+            const likesArr = Array.isArray(item.likes) ? item.likes : [];
+            const liked = likesArr.includes(uid);
+            const saved = Array.isArray(me?.savedPosts) && me.savedPosts.includes(item.id);
+            const repostsArr = Array.isArray(item.reposts) ? item.reposts : [];
+            const myFollowing = Array.isArray(me?.following) ? me.following : [];
+            const reposted = repostsArr.includes(uid);
+            const reposterFriendUid = repostsArr.find((rUid: string) => rUid !== uid && myFollowing.includes(rUid));
+            const mediaArr: string[] = Array.isArray(item.media) && item.media.length > 0 ? item.media : [item.mediaUrl].filter(Boolean);
+            const likesText = typeof formatLikesLabel === 'function' ? formatLikesLabel(likesArr.length) : `${likesArr.length} likes`;
 
-          return (
-            <View style={[s.card, { borderBottomColor: c.border }]}>
-              {!!reposterFriendUid && (
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingTop: 8 }}>
-                  <Ionicons name="repeat" size={14} color={c.success} />
-                  <Text style={{ color: c.muted, fontSize: 12, fontWeight: '600' }} numberOfLines={1}>
-                    @{userMap[reposterFriendUid]?.username || 'friend'} reposted
-                    {item.repostThoughts?.[reposterFriendUid] ? ` • "${item.repostThoughts[reposterFriendUid]}"` : ''}
-                  </Text>
-                </View>
-              )}
-
-              <View style={s.rowHead}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                  <TouchableOpacity onPress={() => (hasStory ? setStoryList(userStories) : router.push(`/user/${item.uid}` as any))} onLongPress={() => setAccountMenu({ targetUid: item.uid, stories: userStories })} style={[s.avRing, { borderColor: hasStory ? NEON.pink : 'transparent' }]}>
-                    {dp ? <Image source={{ uri: dp }} style={s.av} /> : <View style={[s.av, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}><Ionicons name="person" size={18} color={BRAND_TEXT} /></View>}
-                  </TouchableOpacity>
-                  <View>
-                    <TouchableOpacity onPress={() => router.push(`/user/${item.uid}` as any)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                      <Text style={{ color: c.text, fontWeight: '700', fontSize: 14 }}>@{uname}</Text>
-                      {owner?.verified && <Ionicons name="checkmark-circle" size={14} color="#3B82F6" />}
-                    </TouchableOpacity>
-                    {!!item.location && <Text style={{ color: c.muted, fontSize: 11 }}>{item.location}</Text>}
+            return (
+              <View style={[s.card, { borderBottomColor: c.border }]}>
+                {!!reposterFriendUid && (
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingTop: 8 }}>
+                    <Ionicons name="repeat" size={14} color={c.success} />
+                    <Text style={{ color: c.muted, fontSize: 12, fontWeight: '600' }} numberOfLines={1}>
+                      @{userMap[reposterFriendUid]?.username || 'friend'} reposted
+                      {item.repostThoughts?.[reposterFriendUid] ? ` • "${item.repostThoughts[reposterFriendUid]}"` : ''}
+                    </Text>
                   </View>
-                </View>
-                <TouchableOpacity onPress={() => setMenuPost(item)} hitSlop={8}><Ionicons name="ellipsis-vertical" size={18} color={c.muted} /></TouchableOpacity>
-              </View>
+                )}
 
-              {mediaArr.length > 1 ? (
-                <View>
-                  <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false}>
-                    {mediaArr.map((uri, idx) => (
-                      item.mediaTypes?.[idx] === 'video' ? (
-                        <PostVideo key={idx} uri={uri} active={item.id === activeId} focused={focused} onOpenReel={() => router.push(`/reels?startId=${item.id}` as any)} onDoubleTap={() => toggleLike(item, true)} />
-                      ) : (
-                        <DoubleTapHeartOverlay key={idx} onDoubleTap={() => toggleLike(item, true)}>
-                          <Image source={{ uri }} style={s.media} resizeMode="cover" />
-                        </DoubleTapHeartOverlay>
-                      )
-                    ))}
-                  </ScrollView>
-                  <View style={s.carBadge}><Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>{mediaArr.length} slides</Text></View>
+                <View style={s.rowHead}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                    <TouchableOpacity onPress={() => (hasStory ? setStoryList(userStories) : router.push(`/user/${item.uid}` as any))} onLongPress={() => setAccountMenu({ targetUid: item.uid, stories: userStories })} style={[s.avRing, { borderColor: hasStory ? NEON.pink : 'transparent' }]}>
+                      {dp ? <Image source={{ uri: dp }} style={s.av} /> : <View style={[s.av, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}><Ionicons name="person" size={18} color={BRAND_TEXT} /></View>}
+                    </TouchableOpacity>
+                    <View>
+                      <TouchableOpacity onPress={() => router.push(`/user/${item.uid}` as any)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                        <Text style={{ color: c.text, fontWeight: '700', fontSize: 14 }}>@{uname}</Text>
+                        {owner?.verified && <Ionicons name="checkmark-circle" size={14} color="#3B82F6" />}
+                      </TouchableOpacity>
+                      {!!item.location && <Text style={{ color: c.muted, fontSize: 11 }}>{item.location}</Text>}
+                    </View>
+                  </View>
+                  <TouchableOpacity onPress={() => setMenuPost(item)} hitSlop={8}><Ionicons name="ellipsis-vertical" size={18} color={c.muted} /></TouchableOpacity>
                 </View>
-              ) : item.mediaType === 'video' ? (
-                <PostVideo uri={item.mediaUrl} active={item.id === activeId} focused={focused} onOpenReel={() => router.push(`/reels?startId=${item.id}` as any)} onDoubleTap={() => toggleLike(item, true)} />
-              ) : (
-                <DoubleTapHeartOverlay onDoubleTap={() => toggleLike(item, true)}>
-                  <Image source={{ uri: item.mediaUrl }} style={s.media} resizeMode="cover" />
-                </DoubleTapHeartOverlay>
-              )}
 
-              <View style={s.actions}>
-                <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center' }}>
-                  <AnimatedLikeButton liked={liked} onPress={() => toggleLike(item, false)} />
-                  {!item.commentsDisabled && <TouchableOpacity onPress={() => setCommentPost(item)}><Ionicons name="chatbubble-outline" size={23} color={c.text} /></TouchableOpacity>}
-                  {item.allowReshare !== false && (
-                    <RepostButton reposted={reposted} count={repostsArr.length} onPress={() => setRepostTarget(item)} onLongPressCount={() => setRepostersUids(repostsArr)} />
-                  )}
-                  {item.allowReshare !== false && <TouchableOpacity onPress={() => setSharePost(item)}><Ionicons name="paper-plane-outline" size={23} color={c.text} /></TouchableOpacity>}
+                {mediaArr.length > 1 ? (
+                  <View>
+                    <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false}>
+                      {mediaArr.map((uri, idx) => (
+                        item.mediaTypes?.[idx] === 'video' ? (
+                          <PostVideo key={idx} uri={uri} active={item.id === activeId} focused={focused} onOpenReel={() => router.push(`/reels?startId=${item.id}` as any)} onDoubleTap={() => toggleLike(item, true)} />
+                        ) : (
+                          <DoubleTapHeartOverlay key={idx} onDoubleTap={() => toggleLike(item, true)}>
+                            <Image source={{ uri }} style={s.media} resizeMode="cover" />
+                          </DoubleTapHeartOverlay>
+                        )
+                      ))}
+                    </ScrollView>
+                    <View style={s.carBadge}><Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>{mediaArr.length} slides</Text></View>
+                  </View>
+                ) : item.mediaType === 'video' ? (
+                  <PostVideo uri={item.mediaUrl} active={item.id === activeId} focused={focused} onOpenReel={() => router.push(`/reels?startId=${item.id}` as any)} onDoubleTap={() => toggleLike(item, true)} />
+                ) : (
+                  <DoubleTapHeartOverlay onDoubleTap={() => toggleLike(item, true)}>
+                    <Image source={{ uri: item.mediaUrl }} style={s.media} resizeMode="cover" />
+                  </DoubleTapHeartOverlay>
+                )}
+
+                <View style={s.actions}>
+                  <View style={{ flexDirection: 'row', gap: 16, alignItems: 'center' }}>
+                    <AnimatedLikeButton liked={liked} onPress={() => toggleLike(item, false)} />
+                    {!item.commentsDisabled && <TouchableOpacity onPress={() => setCommentPost(item)}><Ionicons name="chatbubble-outline" size={23} color={c.text} /></TouchableOpacity>}
+                    {item.allowReshare !== false && (
+                      <RepostButton reposted={reposted} count={repostsArr.length} onPress={() => setRepostTarget(item)} onLongPressCount={() => setRepostersUids(repostsArr)} />
+                    )}
+                    {item.allowReshare !== false && <TouchableOpacity onPress={() => setSharePost(item)}><Ionicons name="paper-plane-outline" size={23} color={c.text} /></TouchableOpacity>}
+                  </View>
+                  <SaveButton saved={saved} size={23} onPress={() => toggleSave(item)} onLongPress={() => setSaveTarget(item)} />
                 </View>
-                <SaveButton saved={saved} size={23} onPress={() => toggleSave(item)} onLongPress={() => setSaveTarget(item)} />
-              </View>
 
-              <View style={{ paddingHorizontal: 14, paddingBottom: 12 }}>
-                <Text style={{ color: c.text, fontWeight: '700', fontSize: 13 }}>
-                  {item.hideLikeCount && item.uid !== uid ? 'Liked by others' : formatLikesLabel(Array.isArray(item.likes) ? item.likes.length : 0)}
-                </Text>
-                {!!item.repostThoughts?.[uid] && <Text style={{ color: c.success, fontSize: 12, fontWeight: '600', marginTop: 2 }}>Your thought: "{item.repostThoughts[uid]}"</Text>}
-                {!!item.caption && <Text style={{ color: c.text, marginTop: 3 }}><Text style={{ fontWeight: '700' }}>@{uname} </Text>{item.caption}</Text>}
-                {!item.commentsDisabled && !!item.commentsCount && <TouchableOpacity onPress={() => setCommentPost(item)}><Text style={{ color: c.muted, fontSize: 12, marginTop: 3 }}>View all {item.commentsCount} comments</Text></TouchableOpacity>}
-                <Text style={{ color: c.muted, fontSize: 11, marginTop: 3 }}>{formatTime(item.createdAt)}</Text>
+                <View style={{ paddingHorizontal: 14, paddingBottom: 12 }}>
+                  <Text style={{ color: c.text, fontWeight: '700', fontSize: 13 }}>
+                    {item.hideLikeCount && item.uid !== uid ? 'Liked by others' : likesText}
+                  </Text>
+                  {!!item.repostThoughts?.[uid] && <Text style={{ color: c.success, fontSize: 12, fontWeight: '600', marginTop: 2 }}>Your thought: "{item.repostThoughts[uid]}"</Text>}
+                  {!!item.caption && <Text style={{ color: c.text, marginTop: 3 }}><Text style={{ fontWeight: '700' }}>@{uname} </Text>{item.caption}</Text>}
+                  {!item.commentsDisabled && !!item.commentsCount && <TouchableOpacity onPress={() => setCommentPost(item)}><Text style={{ color: c.muted, fontSize: 12, marginTop: 3 }}>View all {item.commentsCount} comments</Text></TouchableOpacity>}
+                  <Text style={{ color: c.muted, fontSize: 11, marginTop: 3 }}>{formatTime(item.createdAt)}</Text>
+                </View>
               </View>
-            </View>
-          );
+            );
+          } catch (err: any) {
+            return (
+              <View style={{ padding: 14, borderBottomWidth: 0.5, borderBottomColor: c.border }}>
+                <Text style={{ color: c.muted, fontSize: 12 }}>Post unavailable ({err?.message || 'render error'})</Text>
+              </View>
+            );
+          }
         }}
       />
 
@@ -321,4 +331,4 @@ const s = StyleSheet.create({
   eInp: { borderRadius: 10, padding: 12 },
   eBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
 });
-              
+                
