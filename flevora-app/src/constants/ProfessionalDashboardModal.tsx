@@ -9,7 +9,6 @@ import { doc, updateDoc } from 'firebase/firestore';
 import { db } from '../config';
 import { useTheme, BRAND, BRAND_TEXT } from './theme';
 import { getThumbUrl } from './searchHelpers';
-import { fetchUserStories } from './profileHelpers';
 import { loadPostDrafts, deletePostDraft } from './postCreationSystem';
 import { loadReelDrafts, deleteReelDraft } from './reelsSystem';
 import { ReelInsightsModal, ReelOwnerEditModal, ArchivedReelsModal } from './ReelsPart2Modals';
@@ -40,6 +39,7 @@ export function ProfessionalDashboardModal({
 
   const [libraryItems, setLibraryItems] = useState<any[]>([]);
   const [stories, setStories] = useState<any[]>([]);
+  const [collabItems, setCollabItems] = useState<any[]>([]);
   const [postDrafts, setPostDrafts] = useState<any[]>([]);
   const [reelDrafts, setReelDrafts] = useState<any[]>([]);
   const [scheduledSlots, setScheduledSlots] = useState<ScheduledSlot[]>([]);
@@ -67,7 +67,7 @@ export function ProfessionalDashboardModal({
   const [schedModalOpen, setSchedModalOpen] = useState(false);
   const [schedTitle, setSchedTitle] = useState('');
   const [schedType, setSchedType] = useState<'post' | 'reel' | 'story'>('post');
-  const [schedWhen, setSchedWhen] = useState('');
+  const [schedHours, setSchedHours] = useState('24');
   const [schedNotes, setSchedNotes] = useState('');
   const [savingSched, setSavingSched] = useState(false);
 
@@ -75,18 +75,18 @@ export function ProfessionalDashboardModal({
     if (!uid) return;
     setLoading(true);
     try {
-      const [lib, st, pd, rd, sc] = await Promise.all([
-        fetchCreatorContentLibrary(uid, posts || []),
-        fetchUserStories(uid).catch(() => []),
+      const [lib, pd, rd, sc] = await Promise.all([
+        fetchCreatorContentLibrary(uid).catch(() => ({ posts: posts || [], stories: [], collabPosts: [], appeals: [] })),
         loadPostDrafts(uid).catch(() => []),
         loadReelDrafts(uid).catch(() => []),
         loadScheduledSlots(uid).catch(() => []),
       ]);
-      setLibraryItems(lib);
-      setStories(st || []);
-      setPostDrafts(pd || []);
-      setReelDrafts(rd || []);
-      setScheduledSlots(sc || []);
+      setLibraryItems(Array.isArray(lib.posts) && lib.posts.length ? lib.posts : (posts || []));
+      setStories(Array.isArray(lib.stories) ? lib.stories : []);
+      setCollabItems(Array.isArray(lib.collabPosts) ? lib.collabPosts : []);
+      setPostDrafts(Array.isArray(pd) ? pd : []);
+      setReelDrafts(Array.isArray(rd) ? rd : []);
+      setScheduledSlots(Array.isArray(sc) ? sc : []);
     } finally {
       setLoading(false);
     }
@@ -102,17 +102,17 @@ export function ProfessionalDashboardModal({
   }, [visible, user, loadAll]);
 
   const analytics = useMemo(
-    () => computeDashboardAnalytics(libraryItems, user, range),
-    [libraryItems, user, range]
+    () => computeDashboardAnalytics(libraryItems || [], stories || [], user || {}, range),
+    [libraryItems, stories, user, range]
   );
 
   const checklist = useMemo(
-    () => computeProfileChecklist(user, libraryItems.length),
-    [user, libraryItems.length]
+    () => computeProfileChecklist(user || {}, (libraryItems || []).length),
+    [user, libraryItems]
   );
 
   const monetization = useMemo(
-    () => getMonetizationReadiness(user, libraryItems),
+    () => getMonetizationReadiness(user || {}, libraryItems || []),
     [user, libraryItems]
   );
 
@@ -123,9 +123,9 @@ export function ProfessionalDashboardModal({
   }, [catSearch]);
 
   const filteredContent = useMemo(() => {
-    const list = libraryItems.filter((item) => {
-      if (contentFilter === 'post') return !item.isReel;
-      if (contentFilter === 'reel') return !!item.isReel;
+    const list = (libraryItems || []).filter((item) => {
+      if (contentFilter === 'post') return item.mediaType !== 'video';
+      if (contentFilter === 'reel') return item.mediaType === 'video';
       if (contentFilter === 'branded') return !!item.isBrandedContent;
       return true;
     });
@@ -136,11 +136,6 @@ export function ProfessionalDashboardModal({
       return getItemTimeMs(b) - getItemTimeMs(a);
     });
   }, [libraryItems, contentFilter, sortBy]);
-
-  const collabItems = useMemo(
-    () => libraryItems.filter((x) => (x.collaborators?.length || 0) > 0 || (x.pendingCollaborators?.length || 0) > 0),
-    [libraryItems]
-  );
 
   const saveAccountConversion = async () => {
     if (!uid) return;
@@ -175,7 +170,7 @@ export function ProfessionalDashboardModal({
       setLibraryItems((prev) =>
         prev.map((it) =>
           it.id === brandedItem.id
-            ? { ...it, isBrandedContent: brandedPaid, brandedPartner: brandedPaid ? brandedPartner.trim() : '' }
+            ? { ...it, isBrandedContent: brandedPaid, brandPartnerName: brandedPaid ? brandedPartner.trim() : '' }
             : it
         )
       );
@@ -189,21 +184,26 @@ export function ProfessionalDashboardModal({
   };
 
   const handleCreateSchedule = async () => {
-    if (!schedTitle.trim() || !schedWhen.trim()) {
-      Alert.alert('Required', 'Please enter a title and planned date/time.');
+    if (!schedTitle.trim()) {
+      Alert.alert('Required', 'Please enter a title.');
       return;
     }
+    const hrs = Math.max(1, parseInt(schedHours, 10) || 24);
+    const scheduledForMs = Date.now() + hrs * 3600_000;
     setSavingSched(true);
     try {
-      const created = await addScheduledSlot(uid, {
+      const id = await addScheduledSlot(uid, {
         title: schedTitle.trim(),
-        type: schedType,
-        scheduledFor: schedWhen.trim(),
+        contentType: schedType,
+        scheduledForMs,
         notes: schedNotes.trim(),
+        status: 'reminder_only',
       });
-      setScheduledSlots((prev) => [created, ...prev]);
+      setScheduledSlots((prev) => [
+        { id, title: schedTitle.trim(), contentType: schedType, scheduledForMs, notes: schedNotes.trim(), status: 'reminder_only' },
+        ...prev,
+      ]);
       setSchedTitle('');
-      setSchedWhen('');
       setSchedNotes('');
       setSchedModalOpen(false);
     } catch (e: any) {
@@ -229,7 +229,7 @@ export function ProfessionalDashboardModal({
       ? 'Creator'
       : 'Personal';
 
-  const maxBucketVal = Math.max(1, ...analytics.chartBuckets.map((b) => b.views + b.interactions));
+  const maxBucketVal = Math.max(1, ...analytics.chart.map((b) => b.views + b.interactions));
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -258,7 +258,7 @@ export function ProfessionalDashboardModal({
               <TouchableOpacity
                 key={k}
                 onPress={() => setTab(k)}
-                style={[styles.tabItem, active && { borderBottomColor: BRAND, borderBottomWidth: 2.5 }]}
+                style={[styles.tabItem, active && { borderBottomColor: c.accentText, borderBottomWidth: 2.5 }]}
               >
                 <Text style={{ color: active ? c.text : c.muted, fontWeight: active ? '800' : '600', fontSize: 13, textTransform: 'capitalize' }}>
                   {k}
@@ -270,7 +270,7 @@ export function ProfessionalDashboardModal({
 
         {loading && libraryItems.length === 0 ? (
           <View style={styles.center}>
-            <ActivityIndicator size="large" color={BRAND} />
+            <ActivityIndicator size="large" color={c.accentText} />
           </View>
         ) : (
           <ScrollView style={{ flex: 1 }} contentContainerStyle={{ padding: 14, paddingBottom: 40 }}>
@@ -304,7 +304,7 @@ export function ProfessionalDashboardModal({
                         style={[styles.rangeChip, { backgroundColor: active ? BRAND : c.input }]}
                       >
                         <Text style={{ color: active ? BRAND_TEXT : c.text, fontWeight: '700', fontSize: 12 }}>
-                          {r.label}
+                          {r.key.toUpperCase()}
                         </Text>
                       </TouchableOpacity>
                     );
@@ -313,11 +313,11 @@ export function ProfessionalDashboardModal({
 
                 <View style={styles.kpiGrid}>
                   <View style={[styles.kpiCard, { backgroundColor: c.card, borderColor: c.border }]}>
-                    <Text style={[styles.kpiVal, { color: c.text }]}>{analytics.totalViews}</Text>
+                    <Text style={[styles.kpiVal, { color: c.text }]}>{analytics.current.views}</Text>
                     <Text style={{ color: c.muted, fontSize: 12 }}>Views ({range})</Text>
                   </View>
                   <View style={[styles.kpiCard, { backgroundColor: c.card, borderColor: c.border }]}>
-                    <Text style={[styles.kpiVal, { color: c.text }]}>{analytics.totalInteractions}</Text>
+                    <Text style={[styles.kpiVal, { color: c.text }]}>{analytics.current.interactions}</Text>
                     <Text style={{ color: c.muted, fontSize: 12 }}>Interactions</Text>
                   </View>
                   <View style={[styles.kpiCard, { backgroundColor: c.card, borderColor: c.border }]}>
@@ -325,7 +325,7 @@ export function ProfessionalDashboardModal({
                     <Text style={{ color: c.muted, fontSize: 12 }}>Followers</Text>
                   </View>
                   <View style={[styles.kpiCard, { backgroundColor: c.card, borderColor: c.border }]}>
-                    <Text style={[styles.kpiVal, { color: c.text }]}>{analytics.publishedCount}</Text>
+                    <Text style={[styles.kpiVal, { color: c.text }]}>{analytics.current.count}</Text>
                     <Text style={{ color: c.muted, fontSize: 12 }}>Published</Text>
                   </View>
                 </View>
@@ -333,12 +333,14 @@ export function ProfessionalDashboardModal({
                 <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
                   <View style={styles.rowBetween}>
                     <Text style={{ color: c.muted, fontSize: 12 }}>Engagement Rate (Interactions / Views)</Text>
-                    <Text style={{ color: c.text, fontWeight: '800', fontSize: 14 }}>{analytics.engagementRate}%</Text>
+                    <Text style={{ color: c.text, fontWeight: '800', fontSize: 14 }}>
+                      {analytics.current.engagementRate !== null ? `${analytics.current.engagementRate}%` : '—'}
+                    </Text>
                   </View>
                   <View style={[styles.rowBetween, { marginTop: 8 }]}>
-                    <Text style={{ color: c.muted, fontSize: 12 }}>Likes • Comments • Saves • Shares</Text>
+                    <Text style={{ color: c.muted, fontSize: 12 }}>Likes • Comments • Reposts • Shares</Text>
                     <Text style={{ color: c.text, fontWeight: '700', fontSize: 12 }}>
-                      {analytics.totalLikes} • {analytics.totalComments} • {analytics.totalSaves} • {analytics.totalShares}
+                      {analytics.current.likes} • {analytics.current.comments} • {analytics.current.reposts} • {analytics.current.shares}
                     </Text>
                   </View>
                 </View>
@@ -349,7 +351,7 @@ export function ProfessionalDashboardModal({
                     Views & interactions grouped across your published content in this window
                   </Text>
                   <View style={styles.chartWrap}>
-                    {analytics.chartBuckets.map((b, idx) => {
+                    {analytics.chart.map((b, idx) => {
                       const total = b.views + b.interactions;
                       const hPct = Math.max(8, Math.round((total / maxBucketVal) * 100));
                       return (
@@ -371,10 +373,10 @@ export function ProfessionalDashboardModal({
                   <View style={styles.rowBetween}>
                     <Text style={[styles.cardTitle, { color: c.text }]}>Creator Setup Checklist</Text>
                     <Text style={{ color: BRAND_TEXT, backgroundColor: BRAND, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 10, fontSize: 11, fontWeight: '800' }}>
-                      {checklist.completedCount}/{checklist.items.length}
+                      {checklist.completed}/{checklist.total}
                     </Text>
                   </View>
-                  {checklist.items.map((chk) => (
+                  {checklist.checks.map((chk) => (
                     <View key={chk.key} style={styles.checkRow}>
                       <Ionicons
                         name={chk.done ? 'checkmark-circle' : 'ellipse-outline'}
@@ -443,6 +445,7 @@ export function ProfessionalDashboardModal({
                     const thumb = getThumbUrl(item);
                     const views = getViewsCount(item);
                     const inter = getInteractionsCount(item);
+                    const isReel = item.mediaType === 'video';
                     return (
                       <TouchableOpacity
                         key={item.id}
@@ -453,13 +456,13 @@ export function ProfessionalDashboardModal({
                           <Image source={{ uri: thumb }} style={styles.thumb} />
                         ) : (
                           <View style={[styles.thumb, { backgroundColor: c.input, justifyContent: 'center', alignItems: 'center' }]}>
-                            <Ionicons name={item.isReel ? 'videocam' : 'image'} size={20} color={c.muted} />
+                            <Ionicons name={isReel ? 'videocam' : 'image'} size={20} color={c.muted} />
                           </View>
                         )}
                         <View style={{ flex: 1, marginLeft: 10 }}>
                           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
                             <Text style={{ color: c.text, fontWeight: '700', fontSize: 13, flex: 1 }} numberOfLines={1}>
-                              {item.caption || (item.isReel ? 'Reel' : 'Post')}
+                              {item.caption || (isReel ? 'Reel' : 'Post')}
                             </Text>
                             {item.isBrandedContent && (
                               <View style={[styles.badge, { backgroundColor: BRAND }]}>
@@ -468,7 +471,7 @@ export function ProfessionalDashboardModal({
                             )}
                           </View>
                           <Text style={{ color: c.muted, fontSize: 11, marginTop: 2 }}>
-                            {item.isReel ? 'Reel' : 'Post'} • {views} views • {inter} interactions
+                            {isReel ? 'Reel' : 'Post'} • {views} views • {inter} interactions
                           </Text>
                           <Text style={{ color: c.muted, fontSize: 11, marginTop: 2 }}>
                             Likes {item.likes?.length || 0} • Comments {item.commentsCount || 0} • Saves {item.savedBy?.length || 0}
@@ -488,16 +491,16 @@ export function ProfessionalDashboardModal({
                   <Text style={[styles.cardTitle, { color: c.text }]}>Audience Overview</Text>
                   <View style={[styles.kpiGrid, { marginTop: 10, marginBottom: 4 }]}>
                     <View style={[styles.kpiCard, { backgroundColor: c.input, borderColor: c.border }]}>
-                      <Text style={[styles.kpiVal, { color: c.text }]}>{user?.followers?.length || 0}</Text>
+                      <Text style={[styles.kpiVal, { color: c.text }]}>{analytics.followersCount}</Text>
                       <Text style={{ color: c.muted, fontSize: 12 }}>Followers</Text>
                     </View>
                     <View style={[styles.kpiCard, { backgroundColor: c.input, borderColor: c.border }]}>
-                      <Text style={[styles.kpiVal, { color: c.text }]}>{user?.following?.length || 0}</Text>
+                      <Text style={[styles.kpiVal, { color: c.text }]}>{analytics.followingCount}</Text>
                       <Text style={{ color: c.muted, fontSize: 12 }}>Following</Text>
                     </View>
                   </View>
                   <Text style={{ color: c.muted, fontSize: 12, marginTop: 8 }}>
-                    Close Friends List: {user?.closeFriends?.length || 0} • Pending Requests: {user?.followRequests?.length || 0}
+                    Mutual Friends: {analytics.mutualFriendsCount} • Close Friends: {user?.closeFriends?.length || 0} • Requests: {user?.followRequests?.length || 0}
                   </Text>
                 </View>
 
@@ -513,9 +516,9 @@ export function ProfessionalDashboardModal({
                         style={[styles.rowBetween, { paddingVertical: 8, borderTopWidth: i > 0 ? 0.5 : 0, borderTopColor: c.border }]}
                       >
                         <Text style={{ color: c.text, fontSize: 13, flex: 1 }} numberOfLines={1}>
-                          #{i + 1} {top.caption || (top.isReel ? 'Untitled Reel' : 'Untitled Post')}
+                          #{i + 1} {top.caption || (top.mediaType === 'video' ? 'Untitled Reel' : 'Untitled Post')}
                         </Text>
-                        <Text style={{ color: BRAND, fontWeight: '800', fontSize: 12, marginLeft: 8 }}>
+                        <Text style={{ color: c.accentText, fontWeight: '800', fontSize: 12, marginLeft: 8 }}>
                           {getInteractionsCount(top)} inter.
                         </Text>
                       </TouchableOpacity>
@@ -527,7 +530,7 @@ export function ProfessionalDashboardModal({
 
                 <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <Ionicons name="information-circle-outline" size={20} color={BRAND} />
+                    <Ionicons name="information-circle-outline" size={20} color={c.accentText} />
                     <Text style={[styles.cardTitle, { color: c.text }]}>Demographics & Follower History</Text>
                   </View>
                   <Text style={{ color: c.muted, fontSize: 12, marginTop: 6, lineHeight: 18 }}>
@@ -603,7 +606,7 @@ export function ProfessionalDashboardModal({
                       <View style={{ flex: 1 }}>
                         <Text style={{ color: c.text, fontSize: 13, fontWeight: '700' }}>{s.title}</Text>
                         <Text style={{ color: c.muted, fontSize: 11 }}>
-                          {s.type.toUpperCase()} • {s.scheduledFor}
+                          {s.contentType.toUpperCase()} • {new Date(s.scheduledForMs).toLocaleString()}
                         </Text>
                       </View>
                       <TouchableOpacity onPress={() => handleCancelSchedule(s.id)} style={{ padding: 6 }}>
@@ -624,31 +627,25 @@ export function ProfessionalDashboardModal({
                     </TouchableOpacity>
                   </View>
                   <Text style={{ color: c.muted, fontSize: 12, marginTop: 6 }}>
-                    {collabItems.length} collaborative post(s)/reel(s) active or pending.
+                    {collabItems.length} collaborative post(s)/reel(s) active.
                   </Text>
                 </View>
 
                 <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
                   <View style={styles.rowBetween}>
                     <Text style={[styles.cardTitle, { color: c.text }]}>Monetization Readiness</Text>
-                    <Text style={{ color: monetization.eligible ? '#22c55e' : c.muted, fontWeight: '800', fontSize: 12 }}>
-                      {monetization.passedCount}/{monetization.checks.length} Ready
+                    <Text style={{ color: c.muted, fontWeight: '800', fontSize: 11 }}>
+                      {monetization.status}
                     </Text>
                   </View>
-                  <Text style={{ color: c.muted, fontSize: 11, marginTop: 4, marginBottom: 6 }}>
-                    Readiness checklist only — payouts and ad-revenue sharing are not active on Spark Free Plan.
-                  </Text>
-                  {monetization.checks.map((m) => (
-                    <View key={m.key} style={styles.checkRow}>
+                  {monetization.items.map((m, idx) => (
+                    <View key={idx} style={styles.checkRow}>
                       <Ionicons
-                        name={m.passed ? 'checkmark-circle' : 'alert-circle-outline'}
+                        name={m.ok ? 'checkmark-circle' : 'alert-circle-outline'}
                         size={17}
-                        color={m.passed ? '#22c55e' : '#f59e0b'}
+                        color={m.ok ? '#22c55e' : '#f59e0b'}
                       />
-                      <View style={{ marginLeft: 8, flex: 1 }}>
-                        <Text style={{ color: c.text, fontSize: 12, fontWeight: '700' }}>{m.label}</Text>
-                        <Text style={{ color: c.muted, fontSize: 11 }}>{m.detail}</Text>
-                      </View>
+                      <Text style={{ color: c.text, fontSize: 12, marginLeft: 8, flex: 1 }}>{m.label}</Text>
                     </View>
                   ))}
                 </View>
@@ -741,7 +738,7 @@ export function ProfessionalDashboardModal({
                         style={[styles.catRow, { borderBottomColor: c.border }]}
                       >
                         <Text style={{ color: c.text, fontSize: 14, fontWeight: picked ? '800' : '500' }}>{cat}</Text>
-                        {picked && <Ionicons name="checkmark-circle" size={20} color={BRAND} />}
+                        {picked && <Ionicons name="checkmark-circle" size={20} color={c.accentText} />}
                       </TouchableOpacity>
                     );
                   })}
@@ -763,7 +760,7 @@ export function ProfessionalDashboardModal({
               {selectedItem && (
                 <>
                   <Text style={{ color: c.muted, fontSize: 12, marginTop: 6 }} numberOfLines={2}>
-                    {selectedItem.caption || (selectedItem.isReel ? 'Reel' : 'Post')}
+                    {selectedItem.caption || (selectedItem.mediaType === 'video' ? 'Reel' : 'Post')}
                   </Text>
                   <View style={[styles.kpiGrid, { marginTop: 12 }]}>
                     <View style={[styles.kpiCard, { backgroundColor: c.input, borderColor: c.border }]}>
@@ -791,14 +788,14 @@ export function ProfessionalDashboardModal({
                       onPress={() => {
                         setBrandedItem(selectedItem);
                         setBrandedPaid(!!selectedItem.isBrandedContent);
-                        setBrandedPartner(selectedItem.brandedPartner || '');
+                        setBrandedPartner(selectedItem.brandPartnerName || '');
                         setSelectedItem(null);
                       }}
                       style={[styles.primaryBtn, { flex: 1, backgroundColor: BRAND }]}
                     >
                       <Text style={{ color: BRAND_TEXT, fontWeight: '800', fontSize: 12 }}>Branded Disclosure</Text>
                     </TouchableOpacity>
-                    {selectedItem.isReel && (
+                    {selectedItem.mediaType === 'video' && (
                       <TouchableOpacity
                         onPress={() => {
                           setReelEditItem(selectedItem);
@@ -870,9 +867,10 @@ export function ProfessionalDashboardModal({
                 ))}
               </View>
               <TextInput
-                value={schedWhen}
-                onChangeText={setSchedWhen}
-                placeholder="Planned date & time (e.g. Dec 2, 6:00 PM)"
+                value={schedHours}
+                onChangeText={setSchedHours}
+                keyboardType="numeric"
+                placeholder="Hours from now (e.g. 24)"
                 placeholderTextColor={c.muted}
                 style={[styles.input, { backgroundColor: c.input, color: c.text, borderColor: c.border }]}
               />
