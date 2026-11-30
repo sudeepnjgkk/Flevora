@@ -21,7 +21,7 @@ import { FlevoraActionSheet, FlevoraConfirmSheet, SheetActionItem } from '../con
 const W = Dimensions.get('window').width;
 
 const formatTime = (ts: any) => {
-  const date = ts?.toDate ? ts.toDate() : null;
+  const date = typeof ts?.toDate === 'function' ? ts.toDate() : null;
   if (!date) return 'Just now';
   const diff = Math.floor((Date.now() - date.getTime()) / 60000);
   if (diff < 1) return 'Just now';
@@ -97,7 +97,7 @@ export default function HomeScreen() {
     }, () => {});
     return () => { u1(); u2(); u3(); };
   }, [uid, limitCount]);
-   const toggleLike = (post: any, forceLike = false) => {
+    const toggleLike = (post: any, forceLike = false) => {
     const prevLikes: string[] = Array.isArray(post.likes) ? post.likes : [];
     togglePostLike({
       post, myUid: uid, me, targetUser: userMap[post.uid], forceLike,
@@ -179,9 +179,11 @@ export default function HomeScreen() {
           const hasStory = userStories.length > 0;
           const liked = Array.isArray(item.likes) && item.likes.includes(uid);
           const saved = Array.isArray(me?.savedPosts) && me.savedPosts.includes(item.id);
-          const reposted = Array.isArray(item.reposts) && item.reposts.includes(uid);
-          const reposterFriendUid = (item.reposts || []).find((rUid: string) => rUid !== uid && me?.following?.includes(rUid));
-          const mediaArr: string[] = Array.isArray(item.media) && item.media.length > 0 ? item.media : [item.mediaUrl];
+          const repostsArr = Array.isArray(item.reposts) ? item.reposts : [];
+          const myFollowing = Array.isArray(me?.following) ? me.following : [];
+          const reposted = repostsArr.includes(uid);
+          const reposterFriendUid = repostsArr.find((rUid: string) => rUid !== uid && myFollowing.includes(rUid));
+          const mediaArr: string[] = Array.isArray(item.media) && item.media.length > 0 ? item.media : [item.mediaUrl].filter(Boolean);
 
           return (
             <View style={[s.card, { borderBottomColor: c.border }]}>
@@ -239,7 +241,7 @@ export default function HomeScreen() {
                   <AnimatedLikeButton liked={liked} onPress={() => toggleLike(item, false)} />
                   {!item.commentsDisabled && <TouchableOpacity onPress={() => setCommentPost(item)}><Ionicons name="chatbubble-outline" size={23} color={c.text} /></TouchableOpacity>}
                   {item.allowReshare !== false && (
-                    <RepostButton reposted={reposted} count={item.reposts?.length || 0} onPress={() => setRepostTarget(item)} onLongPressCount={() => setRepostersUids(item.reposts || [])} />
+                    <RepostButton reposted={reposted} count={repostsArr.length} onPress={() => setRepostTarget(item)} onLongPressCount={() => setRepostersUids(repostsArr)} />
                   )}
                   {item.allowReshare !== false && <TouchableOpacity onPress={() => setSharePost(item)}><Ionicons name="paper-plane-outline" size={23} color={c.text} /></TouchableOpacity>}
                 </View>
@@ -248,7 +250,7 @@ export default function HomeScreen() {
 
               <View style={{ paddingHorizontal: 14, paddingBottom: 12 }}>
                 <Text style={{ color: c.text, fontWeight: '700', fontSize: 13 }}>
-                  {item.hideLikeCount && item.uid !== uid ? 'Liked by others' : formatLikesLabel(item.likes?.length || 0)}
+                  {item.hideLikeCount && item.uid !== uid ? 'Liked by others' : formatLikesLabel(Array.isArray(item.likes) ? item.likes.length : 0)}
                 </Text>
                 {!!item.repostThoughts?.[uid] && <Text style={{ color: c.success, fontSize: 12, fontWeight: '600', marginTop: 2 }}>Your thought: "{item.repostThoughts[uid]}"</Text>}
                 {!!item.caption && <Text style={{ color: c.text, marginTop: 3 }}><Text style={{ fontWeight: '700' }}>@{uname} </Text>{item.caption}</Text>}
@@ -285,7 +287,7 @@ export default function HomeScreen() {
       <CommentModal postId={commentPost?.id || null} post={commentPost} onClose={() => setCommentPost(null)} />
       <ShareModal post={sharePost} onClose={() => setSharePost(null)} />
       <StoryViewerModal visible={!!storyList} stories={storyList || []} onClose={() => setStoryList(null)} onAddStory={() => {}} />
-      <RepostSheetModal visible={!!repostTarget} post={repostTarget} myUid={uid} onClose={() => setRepostTarget(null)} onRepost={(th) => toggleRepost({ post: repostTarget, myUid: uid, me, owner: userMap[repostTarget.uid], thought: th })} onSaveThought={(th) => saveRepostThought(repostTarget.id, uid, th)} onRemoveRepost={() => toggleRepost({ post: repostTarget, myUid: uid, me, forceRemove: true })} onOpenReposters={() => setRepostersUids(repostTarget.reposts || [])} />
+      <RepostSheetModal visible={!!repostTarget} post={repostTarget} myUid={uid} onClose={() => setRepostTarget(null)} onRepost={(th) => toggleRepost({ post: repostTarget, myUid: uid, me, owner: userMap[repostTarget.uid], thought: th })} onSaveThought={(th) => saveRepostThought(repostTarget.id, uid, th)} onRemoveRepost={() => toggleRepost({ post: repostTarget, myUid: uid, me, forceRemove: true })} onOpenReposters={() => setRepostersUids(Array.isArray(repostTarget.reposts) ? repostTarget.reposts : [])} />
       <RepostersModal visible={!!repostersUids} uids={repostersUids || []} me={me} myUid={uid} onClose={() => setRepostersUids(null)} />
       <SaveCollectionSheet visible={!!saveTarget} post={saveTarget} myUid={uid} me={me} onClose={() => setSaveTarget(null)} />
 
@@ -319,4 +321,4 @@ const s = StyleSheet.create({
   eInp: { borderRadius: 10, padding: 12 },
   eBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
 });
-                          
+              
