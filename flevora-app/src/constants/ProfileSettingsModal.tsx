@@ -16,6 +16,7 @@ import { unregisterDevicePushToken } from './push';
 import { AccountDeletionModal } from './AccountDeletionModal';
 import { DataExportModal } from './DataExportModal';
 import { SecuritySessionsModal } from './SecuritySessionsModal';
+import { AccountStatusModal } from './AccountStatusModal';
 
 export function ProfileSettingsModal({
   visible, onClose, onOpenEdit, onOpenRequests, onOpenPro,
@@ -46,6 +47,7 @@ export function ProfileSettingsModal({
   const [delOpen, setDelOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [secOpen, setSecOpen] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
   const [subView, setSubView] = useState<'main' | 'blocked' | 'muted' | 'hiddenCreators' | 'hiddenWords' | 'report'>('main');
   const [bugText, setBugText] = useState('');
 
@@ -223,7 +225,7 @@ export function ProfileSettingsModal({
             <TouchableOpacity style={[styles.btn, { backgroundColor: BRAND }]} onPress={submitBug}><Text style={{ color: '#fff', fontWeight: '700' }}>Submit Report</Text></TouchableOpacity>
           </View>
         ) : (
-          <ScrollView contentContainerStyle={{ paddingBottom: 32 }}>
+              <ScrollView contentContainerStyle={{ paddingBottom: 32 }}>
             <Text style={[styles.sec, { color: c.muted }]}>YOUR ACCOUNT</Text>
             {onOpenEdit && <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => { onClose(); onOpenEdit(); }}><Text style={{ color: c.text }}>Personal Details & Edit Profile</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>}
             {onOpenPro && <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => { onClose(); onOpenPro(); }}><Text style={{ color: c.text, fontWeight: '600' }}>Professional Account & Dashboard</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>}
@@ -269,6 +271,7 @@ export function ProfileSettingsModal({
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={async () => { await AsyncStorage.removeItem(`flevora_searches_${uid}`); Alert.alert('Cleared', 'Search history cleared.'); }}><Text style={{ color: c.text }}>Clear Search History</Text><Ionicons name="trash-outline" size={18} color={c.muted} /></TouchableOpacity>
 
             <Text style={[styles.sec, { color: c.muted }]}>APP & SUPPORT</Text>
+            <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => setStatusOpen(true)}><Text style={{ color: c.text }}>Account Status & Appeals</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => setSubView('report')}><Text style={{ color: c.text }}>Report a Problem</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => Alert.alert('About Flevora', 'Flevora Social App v1.0.0\nShare Your World.')}><Text style={{ color: c.text }}>About Flevora (v1.0.0)</Text><Ionicons name="information-circle-outline" size={18} color={c.muted} /></TouchableOpacity>
 
@@ -295,6 +298,7 @@ export function ProfileSettingsModal({
       />
       <DataExportModal visible={exportOpen} uid={uid} isDeleting={userData?.status === 'deleting'} onClose={() => setExportOpen(false)} />
       <SecuritySessionsModal visible={secOpen} uid={uid} onClose={() => setSecOpen(false)} />
+      <AccountStatusModal visible={statusOpen} uid={uid} onClose={() => setStatusOpen(false)} />
     </Modal>
   );
 }
@@ -309,3 +313,4 @@ const styles = StyleSheet.create({
   input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 14 },
   btn: { paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
 });
+    
