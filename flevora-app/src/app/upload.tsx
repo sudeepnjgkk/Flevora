@@ -18,7 +18,11 @@ import {
 import {
   AdvancedSettingsModal, PhotoVideoEditorModal, PostPreviewModal, TagAndCollabModal,
 } from '../constants/PostEditorModals';
-import { ReelsStudioModal } from '../constants/ReelsStudioModal';
+import {
+  createScheduledContent, formatScheduledLocal, getDeviceTimezone, triggerDueScheduledPublish,
+} from '../constants/scheduledContentSystem';
+import { SchedulePickerModal } from '../constants/SchedulePickerModal';
+import { ScheduledContentModal } from '../constants/ScheduledContentModal';
 
 export default function UploadScreen({ initialMode, onClose }: { initialMode?: string; onClose?: () => void }) {
   const router = useRouter();
@@ -31,7 +35,6 @@ export default function UploadScreen({ initialMode, onClose }: { initialMode?: s
   const [me, setMe] = useState<any>(null);
   const [allUsers, setAllUsers] = useState<any[]>([]);
   const [caps, setCaps] = useState(DEFAULT_POST_CAPABILITIES);
-  const [reelStudioOpen, setReelStudioOpen] = useState(initialMode === 'REEL' || !!remixOfId);
   const [draftId, setDraftId] = useState(`draft_${Date.now()}`);
   const [drafts, setDrafts] = useState<PostDraft[]>([]);
   const [draftsOpen, setDraftsOpen] = useState(false);
@@ -48,23 +51,26 @@ export default function UploadScreen({ initialMode, onClose }: { initialMode?: s
   const [commentsOff, setCommentsOff] = useState(false);
   const [allowReshare, setAllowReshare] = useState(true);
 
+  const [publishMode, setPublishMode] = useState<'now' | 'schedule'>('now');
+  const [scheduleAtMs, setScheduleAtMs] = useState<number | null>(null);
+  const [scheduleTz, setScheduleTz] = useState<string>(getDeviceTimezone());
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [schedListOpen, setSchedListOpen] = useState(false);
+
   const [editorOpen, setEditorOpen] = useState(false);
   const [tagOpen, setTagOpen] = useState(false);
   const [advOpen, setAdvOpen] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
 
-  const [status, setStatus] = useState<'idle' | 'uploading' | 'publishing' | 'published' | 'failed'>('idle');
+  const [status, setStatus] = useState<'idle' | 'uploading' | 'publishing' | 'published' | 'scheduled' | 'failed'>('idle');
   const [progress, setProgress] = useState(0);
   const [publishedId, setPublishedId] = useState('');
-
-  useEffect(() => {
-    if (initialMode === 'REEL' || !!remixOfId) setReelStudioOpen(true);
-  }, [initialMode, remixOfId]);
 
   useEffect(() => {
     detectPostCapabilities().then(setCaps);
     if (!uid) return;
     loadPostDrafts(uid).then(setDrafts);
+    triggerDueScheduledPublish();
     const u1 = onSnapshot(doc(db, 'users', uid), (s) => { if (s.exists()) setMe({ id: s.id, ...s.data() }); });
     const u2 = onSnapshot(collection(db, 'users'), (s) => setAllUsers(s.docs.map((d) => ({ id: d.id, ...d.data() }))), () => {});
     return () => { u1(); u2(); };
@@ -115,40 +121,84 @@ export default function UploadScreen({ initialMode, onClose }: { initialMode?: s
   const mentionList = atMatch
     ? allUsers.filter((u) => u.id !== uid && (u.username || '').toLowerCase().includes(atMatch[1].toLowerCase())).slice(0, 5)
     : [];
-    const handlePublish = async () => {
+
+  const uploadAllSlides = async () => {
+    const urls: string[] = [];
+    const updatedSlides = [...slides];
+    for (let i = 0; i < updatedSlides.length; i++) {
+      const sl = updatedSlides[i];
+      if (sl.uploadedUrl) {
+        urls.push(sl.uploadedUrl);
+      } else {
+        const u = await uploadPostMediaToCloudinary(sl.uri, sl.type, (p) => setProgress(Math.round(((i + p / 100) / updatedSlides.length) * 100)));
+        updatedSlides[i] = { ...sl, uploadedUrl: u };
+        setSlides([...updatedSlides]);
+        urls.push(u);
+      }
+    }
+    return { urls, updatedSlides };
+  };
+
+  const handlePublish = async () => {
     if (status === 'uploading' || status === 'publishing') return;
     if (!slides.length) return Alert.alert('No Media', 'Please select at least 1 photo or video.');
     if (!uid) return Alert.alert('Sign In Required', 'Please sign in to publish.');
+    if (publishMode === 'schedule') {
+      if (!scheduleAtMs || scheduleAtMs < Date.now() + 120_000) {
+        setPickerOpen(true);
+        return;
+      }
+      if (initialMode === 'REEL' && (slides.length !== 1 || slides[0].type !== 'video')) {
+        return Alert.alert('Reel Schedule', 'A scheduled Reel must have 1 video.');
+      }
+    }
+
     setStatus('uploading');
     setProgress(0);
     try {
-      const urls: string[] = [];
-      const updatedSlides = [...slides];
-      for (let i = 0; i < updatedSlides.length; i++) {
-        const sl = updatedSlides[i];
-        if (sl.uploadedUrl) {
-          urls.push(sl.uploadedUrl);
-        } else {
-          const u = await uploadPostMediaToCloudinary(sl.uri, sl.type, (p) => setProgress(Math.round(((i + p / 100) / updatedSlides.length) * 100)));
-          updatedSlides[i] = { ...sl, uploadedUrl: u };
-          setSlides([...updatedSlides]);
-          urls.push(u);
-        }
-      }
+      const { urls, updatedSlides } = await uploadAllSlides();
       setStatus('publishing');
-      const userSnap = await getDoc(doc(db, 'users', uid));
-      const userData = userSnap.exists() ? userSnap.data() : (me || {});
-      const postId = await publishPostToFirestore({
-        uid, userData, slides: updatedSlides, uploadedUrls: urls, aspectRatio, caption, location,
-        taggedUids, collaboratorUids: collabUids, audience, hideLikeCount: hideLikes,
-        hideViewCount: hideViews, commentsDisabled: commentsOff, allowReshare,
-        remixOf: remixOfId ? { postId: remixOfId, username: remixOfUser || '' } : null,
-        allUsers,
-      });
-      await deletePostDraft(uid, draftId);
-      setDrafts(await loadPostDrafts(uid));
-      setPublishedId(postId);
-      setStatus('published');
+
+      if (publishMode === 'schedule' && scheduleAtMs) {
+        const isReel = initialMode === 'REEL' || !!remixOfId || (updatedSlides.length === 1 && updatedSlides[0].type === 'video');
+        const res = await createScheduledContent({
+          contentType: isReel ? 'reel' : 'post',
+          caption,
+          slides: updatedSlides,
+          aspectRatio,
+          location,
+          taggedUids,
+          collaboratorUids: collabUids,
+          audience,
+          hideLikeCount: hideLikes,
+          hideViewCount: hideViews,
+          commentsDisabled: commentsOff,
+          allowReshare,
+          remixOf: remixOfId ? { postId: remixOfId, username: remixOfUser || '' } : null,
+          draftId,
+          scheduledAtMs,
+          timezone: scheduleTz,
+          idempotencyKey: `${draftId}_${scheduleAtMs}`,
+        });
+        await deletePostDraft(uid, draftId);
+        setDrafts(await loadPostDrafts(uid));
+        setPublishedId(res?.scheduleId || '');
+        setStatus('scheduled');
+      } else {
+        const userSnap = await getDoc(doc(db, 'users', uid));
+        const userData = userSnap.exists() ? userSnap.data() : (me || {});
+        const postId = await publishPostToFirestore({
+          uid, userData, slides: updatedSlides, uploadedUrls: urls, aspectRatio, caption, location,
+          taggedUids, collaboratorUids: collabUids, audience, hideLikeCount: hideLikes,
+          hideViewCount: hideViews, commentsDisabled: commentsOff, allowReshare,
+          remixOf: remixOfId ? { postId: remixOfId, username: remixOfUser || '' } : null,
+          allUsers,
+        });
+        await deletePostDraft(uid, draftId);
+        setDrafts(await loadPostDrafts(uid));
+        setPublishedId(postId);
+        setStatus('published');
+      }
     } catch (e: any) {
       setStatus('failed');
       Alert.alert('Upload Failed', e?.message || 'Network error. Already uploaded slides are cached.', [
@@ -160,37 +210,51 @@ export default function UploadScreen({ initialMode, onClose }: { initialMode?: s
 
   const resetForm = () => {
     setSlides([]); setCaption(''); setLocation(''); setTaggedUids([]); setCollabUids([]);
+    setPublishMode('now'); setScheduleAtMs(null);
     setDraftId(`draft_${Date.now()}`); setStatus('idle'); setPublishedId('');
   };
 
-  if (status === 'published') {
+  if (status === 'published' || status === 'scheduled') {
+    const isSched = status === 'scheduled';
     return (
       <View style={[styles.center, { backgroundColor: c.background }]}>
-        <Ionicons name="checkmark-circle" size={68} color={BRAND} />
-        <Text style={{ color: c.text, fontSize: 20, fontWeight: '800', marginTop: 12 }}>{L.publishedTitle}</Text>
-        <Text style={{ color: c.muted, marginTop: 4 }}>Post ID: {publishedId.slice(0, 8)}...</Text>
+        <Ionicons name={isSched ? 'calendar-check' as any : 'checkmark-circle'} size={68} color={BRAND} />
+        <Text style={{ color: c.text, fontSize: 20, fontWeight: '800', marginTop: 12 }}>
+          {isSched ? 'Scheduled Successfully!' : L.publishedTitle}
+        </Text>
+        <Text style={{ color: c.muted, marginTop: 4, textAlign: 'center' }}>
+          {isSched && scheduleAtMs ? `${formatScheduledLocal(scheduleAtMs, scheduleTz)} (${scheduleTz})` : `Post ID: ${publishedId.slice(0, 8)}...`}
+        </Text>
         <View style={{ flexDirection: 'row', gap: 10, marginTop: 20 }}>
-          <TouchableOpacity onPress={() => { resetForm(); onClose ? onClose() : router.replace('/' as any); }} style={[styles.chipBtn, { backgroundColor: BRAND }]}>
-            <Text style={{ color: BRAND_TEXT, fontWeight: '800' }}>View Feed</Text>
-          </TouchableOpacity>
+          {isSched ? (
+            <TouchableOpacity onPress={() => setSchedListOpen(true)} style={[styles.chipBtn, { backgroundColor: BRAND }]}>
+              <Text style={{ color: BRAND_TEXT, fontWeight: '800' }}>Manage Scheduled</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity onPress={() => { resetForm(); onClose ? onClose() : router.replace('/' as any); }} style={[styles.chipBtn, { backgroundColor: BRAND }]}>
+              <Text style={{ color: BRAND_TEXT, fontWeight: '800' }}>View Feed</Text>
+            </TouchableOpacity>
+          )}
           <TouchableOpacity onPress={() => { resetForm(); onClose ? onClose() : router.replace('/profile' as any); }} style={[styles.chipBtn, { backgroundColor: c.input }]}>
             <Text style={{ color: c.text, fontWeight: '800' }}>Profile</Text>
           </TouchableOpacity>
         </View>
+        <ScheduledContentModal visible={schedListOpen} onClose={() => setSchedListOpen(false)} />
       </View>
     );
   }
 
   return (
     <ScrollView style={[styles.container, { backgroundColor: c.background }]}>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
           {!!onClose && <TouchableOpacity onPress={onClose}><Ionicons name="close" size={26} color={c.text} /></TouchableOpacity>}
-          <Text style={[styles.title, { color: c.text, marginBottom: 0 }]}>{L.newPost}</Text>
+          <Text style={[styles.title, { color: c.text, marginBottom: 0 }]}>{remixOfId ? 'Remix Reel' : initialMode === 'REEL' ? 'New Reel' : L.newPost}</Text>
         </View>
-        <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
-          <TouchableOpacity onPress={() => setReelStudioOpen(true)} style={[styles.draftPill, { backgroundColor: BRAND }]}>
-            <Text style={{ color: BRAND_TEXT, fontWeight: '800', fontSize: 12 }}>Reel Studio</Text>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <TouchableOpacity onPress={() => setSchedListOpen(true)} style={[styles.draftPill, { backgroundColor: c.input, flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
+            <Ionicons name="calendar-outline" size={14} color={c.text} />
+            <Text style={{ color: c.text, fontWeight: '700', fontSize: 12 }}>Scheduled</Text>
           </TouchableOpacity>
           {drafts.length > 0 && (
             <TouchableOpacity onPress={() => setDraftsOpen(true)} style={[styles.draftPill, { backgroundColor: c.input }]}>
@@ -199,6 +263,13 @@ export default function UploadScreen({ initialMode, onClose }: { initialMode?: s
           )}
         </View>
       </View>
+
+      {!!remixOfId && (
+        <View style={[styles.remixBanner, { backgroundColor: c.input, borderColor: c.border }]}>
+          <Ionicons name="git-branch-outline" size={18} color={BRAND} />
+          <Text style={{ color: c.text, fontWeight: '700' }}>Remixing @{remixOfUser || 'creator'}'s Reel</Text>
+        </View>
+      )}
 
       <View style={styles.btnRow}>
         <TouchableOpacity style={[styles.pickBtn, { backgroundColor: c.input, borderColor: c.border }]} onPress={pickGallery}>
@@ -261,14 +332,33 @@ export default function UploadScreen({ initialMode, onClose }: { initialMode?: s
         <Ionicons name="settings-outline" size={18} color={c.text} /><Text style={{ color: c.text, fontWeight: '600', flex: 1 }}>{L.advanced}</Text><Ionicons name="chevron-forward" size={16} color={c.muted} />
       </TouchableOpacity>
 
+      <View style={{ flexDirection: 'row', gap: 8, marginTop: 12 }}>
+        <TouchableOpacity onPress={() => setPublishMode('now')} style={[styles.audChip, { backgroundColor: publishMode === 'now' ? BRAND : c.input }]}>
+          <Text style={{ color: publishMode === 'now' ? BRAND_TEXT : c.text, fontWeight: '800', fontSize: 12 }}>Publish Now</Text>
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => { setPublishMode('schedule'); if (!scheduleAtMs) setPickerOpen(true); }} style={[styles.audChip, { backgroundColor: publishMode === 'schedule' ? BRAND : c.input }]}>
+          <Text style={{ color: publishMode === 'schedule' ? BRAND_TEXT : c.text, fontWeight: '800', fontSize: 12 }}>Schedule</Text>
+        </TouchableOpacity>
+      </View>
+
+      {publishMode === 'schedule' && (
+        <TouchableOpacity onPress={() => setPickerOpen(true)} style={[styles.rowOpt, { borderColor: c.border, marginTop: 6 }]}>
+          <Ionicons name="time-outline" size={18} color={BRAND} />
+          <Text style={{ color: c.text, fontWeight: '700', flex: 1 }}>
+            {scheduleAtMs ? `${formatScheduledLocal(scheduleAtMs, scheduleTz)} (${scheduleTz})` : 'Select schedule date & time'}
+          </Text>
+          <Text style={{ color: BRAND, fontWeight: '800', fontSize: 12 }}>Change</Text>
+        </TouchableOpacity>
+      )}
+
       <View style={{ flexDirection: 'row', gap: 10, marginTop: 12, marginBottom: 44 }}>
         <TouchableOpacity style={[styles.pubBtn, { flex: 1, backgroundColor: c.input, marginTop: 0, marginBottom: 0 }]} onPress={() => setPreviewOpen(true)}>
           <Text style={{ color: c.text, fontWeight: '700' }}>{L.preview}</Text>
         </TouchableOpacity>
         <TouchableOpacity style={[styles.pubBtn, { flex: 2, marginTop: 0, marginBottom: 0 }]} onPress={handlePublish} disabled={status === 'uploading' || status === 'publishing'}>
           {status === 'uploading' || status === 'publishing' ? (
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><ActivityIndicator color={BRAND_TEXT} /><Text style={styles.pubText}>{status === 'publishing' ? 'Publishing...' : `${progress}%`}</Text></View>
-          ) : <Text style={styles.pubText}>{L.publish}</Text>}
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><ActivityIndicator color={BRAND_TEXT} /><Text style={styles.pubText}>{status === 'publishing' ? (publishMode === 'schedule' ? 'Scheduling...' : 'Publishing...') : `${progress}%`}</Text></View>
+          ) : <Text style={styles.pubText}>{publishMode === 'schedule' ? 'Confirm Schedule' : L.publish}</Text>}
         </TouchableOpacity>
       </View>
 
@@ -276,15 +366,8 @@ export default function UploadScreen({ initialMode, onClose }: { initialMode?: s
       <TagAndCollabModal visible={tagOpen} users={allUsers} myUid={uid} taggedUids={taggedUids} setTaggedUids={setTaggedUids} collabUids={collabUids} setCollabUids={setCollabUids} onClose={() => setTagOpen(false)} />
       <AdvancedSettingsModal visible={advOpen} slides={slides} setSlides={setSlides} hideLikes={hideLikes} setHideLikes={setHideLikes} hideViews={hideViews} setHideViews={setHideViews} commentsOff={commentsOff} setCommentsOff={setCommentsOff} allowReshare={allowReshare} setAllowReshare={setAllowReshare} onClose={() => setAdvOpen(false)} />
       <PostPreviewModal visible={previewOpen} user={me} slides={slides} caption={caption} location={location} audience={audience} collabCount={collabUids.length} onClose={() => setPreviewOpen(false)} onPublish={handlePublish} />
-      <ReelsStudioModal
-        visible={reelStudioOpen}
-        uid={uid}
-        me={me}
-        allUsers={allUsers}
-        remixOf={remixOfId ? { postId: remixOfId, username: remixOfUser || '' } : null}
-        onClose={() => { setReelStudioOpen(false); if (initialMode === 'REEL' && onClose) onClose(); }}
-        onPublished={() => { if (onClose) onClose(); }}
-      />
+      <SchedulePickerModal visible={pickerOpen} initialMs={scheduleAtMs} onClear={() => { setScheduleAtMs(null); setPublishMode('now'); }} onClose={() => setPickerOpen(false)} onConfirm={(ms, tz) => { setScheduleAtMs(ms); setScheduleTz(tz); setPublishMode('schedule'); setPickerOpen(false); }} />
+      <ScheduledContentModal visible={schedListOpen} onClose={() => setSchedListOpen(false)} />
 
       <Modal visible={draftsOpen} animationType="slide" onRequestClose={() => setDraftsOpen(false)}>
         <View style={[styles.container, { backgroundColor: c.background }]}>
@@ -312,6 +395,7 @@ const styles = StyleSheet.create({
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
   title: { fontSize: 22, fontWeight: '800', marginBottom: 16 },
   draftPill: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14 },
+  remixBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, padding: 12, borderRadius: 10, borderWidth: 1, marginBottom: 12 },
   btnRow: { flexDirection: 'row', gap: 10, marginBottom: 12 },
   pickBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, padding: 12, borderRadius: 12, borderWidth: 1 },
   pickText: { fontWeight: '600', fontSize: 13 },
@@ -325,4 +409,3 @@ const styles = StyleSheet.create({
   pubBtn: { backgroundColor: BRAND, padding: 15, borderRadius: 12, alignItems: 'center' },
   pubText: { color: BRAND_TEXT, fontWeight: '800', fontSize: 15 },
 });
-              
