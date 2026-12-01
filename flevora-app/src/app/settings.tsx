@@ -11,13 +11,14 @@ import { useTheme, BRAND } from '../constants/theme';
 import { useLang, Lang } from '../constants/i18n';
 import {
   AccountDetailsPage, DeactivateDeletePage, HelpSupportPage, NotificationsPrefsPage,
-  PasswordSecurityPage, TimeManagementPage, exportUserInformation,
+  PasswordSecurityPage, TimeManagementPage,
 } from '../constants/SettingsAccountPages';
 import {
   CloseFriendsPage, InteractionPrivacyPage, SavedPostsPage, UserListManagePage, YourActivityPage,
 } from '../constants/SettingsContentPages';
 import { EditProfileModal, FollowListModal, ProfessionalModal } from '../constants/ProfileSubModals';
 import { fetchUserPostsPage } from '../constants/profileHelpers';
+import { DataExportModal } from '../constants/DataExportModal';
 
 type SubPage =
   | 'menu' | 'account' | 'security' | 'deactivate' | 'saved' | 'activity'
@@ -37,6 +38,7 @@ export default function SettingsScreen({ onClose }: { onClose?: () => void }) {
   const [editOpen, setEditOpen] = useState(false);
   const [proOpen, setProOpen] = useState(false);
   const [reqOpen, setReqOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
 
   useEffect(() => {
     if (!uid) return;
@@ -76,7 +78,7 @@ export default function SettingsScreen({ onClose }: { onClose?: () => void }) {
       items: [
         { key: 'account', title: 'Account & Personal Details', sub: 'Name, username, email, privacy info', icon: 'person-circle-outline', onPress: () => setSubPage('account') },
         { key: 'security', title: 'Password and Security', sub: 'Change password, reset link, login activity', icon: 'shield-checkmark-outline', onPress: () => setSubPage('security') },
-        { key: 'download', title: 'Download Your Information', sub: 'Export your profile and posts JSON', icon: 'download-outline', onPress: () => uid && exportUserInformation(uid) },
+        { key: 'download', title: 'Download Your Information', sub: 'Request & download your personal data ZIP archive', icon: 'download-outline', onPress: () => setExportOpen(true) },
         { key: 'deactivate', title: 'Deactivation and Deletion', sub: 'Deactivate or permanently delete account', icon: 'trash-outline', onPress: () => setSubPage('deactivate') },
       ],
     },
@@ -232,6 +234,7 @@ export default function SettingsScreen({ onClose }: { onClose?: () => void }) {
       <EditProfileModal visible={editOpen} user={user} uid={uid} onClose={() => setEditOpen(false)} />
       <ProfessionalModal visible={proOpen} uid={uid} user={user} posts={myPosts} onClose={() => setProOpen(false)} />
       <FollowListModal mode={reqOpen ? 'requests' : null} ids={user?.followRequests || []} ownerUid={uid} me={user} myUid={uid} onClose={() => setReqOpen(false)} />
+      <DataExportModal visible={exportOpen} uid={uid} isDeleting={user?.status === 'deleting'} onClose={() => setExportOpen(false)} />
     </View>
   );
 }
