@@ -20,6 +20,8 @@ import {
   fetchCreatorContentLibrary, updateBrandedDisclosure,
   loadScheduledSlots, addScheduledSlot, cancelScheduledSlot,
 } from './creatorDashboardSystem';
+import { fetchMyScheduledContent, triggerDueScheduledPublish } from './scheduledContentSystem';
+import { ScheduledContentModal } from './ScheduledContentModal';
 
 type TabKey = 'overview' | 'insights' | 'audience' | 'tools';
 type ContentFilter = 'all' | 'post' | 'reel' | 'branded';
@@ -43,6 +45,8 @@ export function ProfessionalDashboardModal({
   const [postDrafts, setPostDrafts] = useState<any[]>([]);
   const [reelDrafts, setReelDrafts] = useState<any[]>([]);
   const [scheduledSlots, setScheduledSlots] = useState<ScheduledSlot[]>([]);
+  const [autoSchedCount, setAutoSchedCount] = useState(0);
+  const [autoSchedModalOpen, setAutoSchedModalOpen] = useState(false);
 
   const [contentFilter, setContentFilter] = useState<ContentFilter>('all');
   const [sortBy, setSortBy] = useState<SortKey>('recent');
@@ -75,11 +79,13 @@ export function ProfessionalDashboardModal({
     if (!uid) return;
     setLoading(true);
     try {
-      const [lib, pd, rd, sc] = await Promise.all([
+      await triggerDueScheduledPublish();
+      const [lib, pd, rd, sc, autoList] = await Promise.all([
         fetchCreatorContentLibrary(uid).catch(() => ({ posts: posts || [], stories: [], collabPosts: [], appeals: [] })),
         loadPostDrafts(uid).catch(() => []),
         loadReelDrafts(uid).catch(() => []),
         loadScheduledSlots(uid).catch(() => []),
+        fetchMyScheduledContent('scheduled').catch(() => []),
       ]);
       setLibraryItems(Array.isArray(lib.posts) && lib.posts.length ? lib.posts : (posts || []));
       setStories(Array.isArray(lib.stories) ? lib.stories : []);
@@ -87,6 +93,7 @@ export function ProfessionalDashboardModal({
       setPostDrafts(Array.isArray(pd) ? pd : []);
       setReelDrafts(Array.isArray(rd) ? rd : []);
       setScheduledSlots(Array.isArray(sc) ? sc : []);
+      setAutoSchedCount(Array.isArray(autoList) ? autoList.length : 0);
     } finally {
       setLoading(false);
     }
@@ -389,7 +396,7 @@ export function ProfessionalDashboardModal({
                 </View>
               </View>
             )}
-                        {tab === 'insights' && (
+                            {tab === 'insights' && (
               <View>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
                   {(['all', 'post', 'reel', 'branded'] as ContentFilter[]).map((f) => (
@@ -539,8 +546,23 @@ export function ProfessionalDashboardModal({
                 </View>
               </View>
             )}
-                        {tab === 'tools' && (
+
+            {tab === 'tools' && (
               <View>
+                <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
+                  <View style={styles.rowBetween}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.cardTitle, { color: c.text }]}>Auto-Scheduled Posts & Reels</Text>
+                      <Text style={{ color: c.muted, fontSize: 12, marginTop: 2 }}>
+                        {autoSchedCount} upcoming scheduled item(s) queued for automatic publishing.
+                      </Text>
+                    </View>
+                    <TouchableOpacity onPress={() => setAutoSchedModalOpen(true)} style={[styles.smBtn, { backgroundColor: BRAND }]}>
+                      <Text style={{ color: BRAND_TEXT, fontWeight: '800', fontSize: 11 }}>Manage</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+
                 <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
                   <View style={styles.rowBetween}>
                     <Text style={[styles.cardTitle, { color: c.text }]}>Saved Drafts</Text>
@@ -593,14 +615,11 @@ export function ProfessionalDashboardModal({
 
                 <View style={[styles.card, { backgroundColor: c.card, borderColor: c.border }]}>
                   <View style={styles.rowBetween}>
-                    <Text style={[styles.cardTitle, { color: c.text }]}>Content Planner / Schedule</Text>
-                    <TouchableOpacity onPress={() => setSchedModalOpen(true)} style={[styles.smBtn, { backgroundColor: BRAND }]}>
-                      <Text style={{ color: BRAND_TEXT, fontWeight: '800', fontSize: 11 }}>+ Plan Slot</Text>
+                    <Text style={[styles.cardTitle, { color: c.text }]}>Content Planner / Reminders</Text>
+                    <TouchableOpacity onPress={() => setSchedModalOpen(true)} style={[styles.smBtn, { backgroundColor: c.input }]}>
+                      <Text style={{ color: c.text, fontWeight: '800', fontSize: 11 }}>+ Plan Slot</Text>
                     </TouchableOpacity>
                   </View>
-                  <Text style={{ color: c.muted, fontSize: 11, marginTop: 4, marginBottom: 8 }}>
-                    Reminder & planning only on Spark Free Plan. Automatic background publishing requires Firebase Blaze Cloud Functions.
-                  </Text>
                   {scheduledSlots.map((s) => (
                     <View key={s.id} style={[styles.rowBetween, { paddingVertical: 8, borderTopWidth: 0.5, borderTopColor: c.border }]}>
                       <View style={{ flex: 1 }}>
@@ -615,7 +634,7 @@ export function ProfessionalDashboardModal({
                     </View>
                   ))}
                   {scheduledSlots.length === 0 && (
-                    <Text style={{ color: c.muted, fontSize: 12 }}>No planned slots yet.</Text>
+                    <Text style={{ color: c.muted, fontSize: 12, marginTop: 6 }}>No planned reminder slots yet.</Text>
                   )}
                 </View>
 
@@ -893,6 +912,7 @@ export function ProfessionalDashboardModal({
           </View>
         </Modal>
 
+        <ScheduledContentModal visible={autoSchedModalOpen} onClose={() => { setAutoSchedModalOpen(false); loadAll(); }} />
         <ReelInsightsModal visible={!!reelInsightItem} reel={reelInsightItem} onClose={() => setReelInsightItem(null)} />
         <ReelOwnerEditModal visible={!!reelEditItem} reel={reelEditItem} onClose={() => setReelEditItem(null)} onUpdated={loadAll} />
         <ArchivedReelsModal visible={archivedOpen} uid={uid} onClose={() => setArchivedOpen(false)} onRestored={loadAll} />
@@ -920,7 +940,7 @@ const styles = StyleSheet.create({
   kpiVal: { fontSize: 22, fontWeight: '900', marginBottom: 2 },
   chartWrap: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', height: 140 },
   chartCol: { flex: 1, alignItems: 'center', height: '100%', justifyContent: 'flex-end' },
-  chartTrack: { width: 18, height: 90, borderRadius: 9, justifyContent: 'flex-end', overflow: 'hidden' },
+  chartTrack: { width: 18, height: 90, borderRadius: 9, justifyContent: 'hidden', overflow: 'hidden' },
   chartBar: { width: '100%', borderRadius: 9 },
   checkRow: { flexDirection: 'row', alignItems: 'center', marginTop: 10 },
   sortPill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12 },
