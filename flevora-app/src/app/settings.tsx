@@ -19,6 +19,7 @@ import {
 import { EditProfileModal, FollowListModal, ProfessionalModal } from '../constants/ProfileSubModals';
 import { fetchUserPostsPage } from '../constants/profileHelpers';
 import { DataExportModal } from '../constants/DataExportModal';
+import { AccountStatusModal } from '../constants/AccountStatusModal';
 
 type SubPage =
   | 'menu' | 'account' | 'security' | 'deactivate' | 'saved' | 'activity'
@@ -39,6 +40,7 @@ export default function SettingsScreen({ onClose }: { onClose?: () => void }) {
   const [proOpen, setProOpen] = useState(false);
   const [reqOpen, setReqOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [statusOpen, setStatusOpen] = useState(false);
 
   useEffect(() => {
     if (!uid) return;
@@ -106,7 +108,7 @@ export default function SettingsScreen({ onClose }: { onClose?: () => void }) {
         { key: 'restricted', title: 'Restricted Accounts', sub: `${user?.restrictedUsers?.length || 0} restricted`, icon: 'eye-off-outline', onPress: () => setSubPage('restricted') },
       ],
     },
-    {
+        {
       title: 'How others can interact with you',
       items: [
         { key: 'interactions', title: 'Messages, Comments, Tags & Hidden Words', sub: 'Control replies, mentions, DMs, filters', icon: 'chatbubbles-outline', onPress: () => setSubPage('interactions') },
@@ -128,6 +130,7 @@ export default function SettingsScreen({ onClose }: { onClose?: () => void }) {
     {
       title: 'App and support',
       items: [
+        { key: 'accountStatus', title: 'Account Status & Appeals', sub: 'Standing, removed content, appeals & reports', icon: 'shield-outline', onPress: () => setStatusOpen(true) },
         { key: 'help', title: 'Help Center', sub: 'FAQs & support guide', icon: 'help-circle-outline', onPress: () => setSubPage('help') },
         { key: 'report', title: 'Report a Problem', sub: 'Send technical feedback', icon: 'flag-outline', onPress: () => setSubPage('report') },
         { key: 'about', title: 'About Flevora', sub: 'Version 1.0.0 & App Permissions', icon: 'information-circle-outline', onPress: () => setSubPage('about') },
@@ -235,6 +238,7 @@ export default function SettingsScreen({ onClose }: { onClose?: () => void }) {
       <ProfessionalModal visible={proOpen} uid={uid} user={user} posts={myPosts} onClose={() => setProOpen(false)} />
       <FollowListModal mode={reqOpen ? 'requests' : null} ids={user?.followRequests || []} ownerUid={uid} me={user} myUid={uid} onClose={() => setReqOpen(false)} />
       <DataExportModal visible={exportOpen} uid={uid} isDeleting={user?.status === 'deleting'} onClose={() => setExportOpen(false)} />
+      <AccountStatusModal visible={statusOpen} uid={uid} onClose={() => setStatusOpen(false)} />
     </View>
   );
 }
