@@ -4,26 +4,25 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { signOut, sendPasswordResetEmail, deleteUser } from 'firebase/auth';
-import { doc, getDoc, updateDoc, deleteDoc, arrayRemove, addDoc, collection, query, where, getDocs, serverTimestamp } from 'firebase/firestore';
+import { signOut, sendPasswordResetEmail } from 'firebase/auth';
+import { doc, getDoc, updateDoc, arrayRemove, addDoc, collection, query, where, getDocs, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../config';
-import { useTheme, BRAND, BRAND_TEXT } from './theme';
+import { useTheme, BRAND } from './theme';
 import { useLang, Lang } from './i18n';
 import { fetchUsersByIds } from './profileHelpers';
 import { CloseFriendsModal } from './CloseFriendsModal';
 import { NotificationSettingsModal } from './NotificationSettingsModal';
-import { PrivacySafetyHubModal } from './PrivacySafetyHubModal';
 import { unregisterDevicePushToken } from './push';
+import { AccountDeletionModal } from './AccountDeletionModal';
 
 export function ProfileSettingsModal({
-  visible, onClose, onOpenEdit, onOpenRequests, onOpenPro, onOpenCustomize,
+  visible, onClose, onOpenEdit, onOpenRequests, onOpenPro,
 }: {
   visible: boolean;
   onClose: () => void;
   onOpenEdit?: () => void;
   onOpenRequests?: () => void;
   onOpenPro?: () => void;
-  onOpenCustomize?: () => void;
 }) {
   const { isDark, toggleTheme, c } = useTheme();
   const { lang, setLang, t } = useLang();
@@ -42,7 +41,7 @@ export function ProfileSettingsModal({
   const [hiddenCreators, setHiddenCreators] = useState<any[]>([]);
   const [cfOpen, setCfOpen] = useState(false);
   const [notifSetOpen, setNotifSetOpen] = useState(false);
-  const [hubOpen, setHubOpen] = useState(false);
+  const [delOpen, setDelOpen] = useState(false);
   const [subView, setSubView] = useState<'main' | 'blocked' | 'muted' | 'hiddenCreators' | 'hiddenWords' | 'report'>('main');
   const [bugText, setBugText] = useState('');
 
@@ -128,32 +127,6 @@ export function ProfileSettingsModal({
     ]);
   };
 
-  const deleteAccount = () => {
-    Alert.alert('Delete Account', 'Permanently delete your account, posts, and stories?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete Forever',
-        style: 'destructive',
-        onPress: async () => {
-          try {
-            if (!uid || !auth.currentUser) return;
-            await unregisterDevicePushToken(uid);
-            const [pSnap, sSnap] = await Promise.all([
-              getDocs(query(collection(db, 'posts'), where('uid', '==', uid))),
-              getDocs(query(collection(db, 'stories'), where('uid', '==', uid))),
-            ]);
-            await Promise.all([...pSnap.docs.map((d) => deleteDoc(d.ref)), ...sSnap.docs.map((d) => deleteDoc(d.ref))]);
-            await deleteDoc(doc(db, 'users', uid));
-            await deleteUser(auth.currentUser);
-            onClose();
-          } catch {
-            Alert.alert('Re-login Required', 'Please log out and sign in again before deleting your account.');
-          }
-        },
-      },
-    ]);
-  };
-
   const submitBug = async () => {
     if (!bugText.trim()) return;
     await addDoc(collection(db, 'reports'), {
@@ -167,10 +140,10 @@ export function ProfileSettingsModal({
   const cycle = <T extends string>(arr: T[], cur: T): T => arr[(arr.indexOf(cur) + 1) % arr.length];
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={() => (subView !== 'main' ? setSubView('main') : onClose())}>
+    <Modal visible={visible} animationType="slide" onRequestClose={() => subView !== 'main' ? setSubView('main') : onClose()}>
       <View style={[styles.wrap, { backgroundColor: c.background }]}>
         <View style={[styles.header, { borderBottomColor: c.border }]}>
-          <TouchableOpacity onPress={() => (subView !== 'main' ? setSubView('main') : onClose())}>
+          <TouchableOpacity onPress={() => subView !== 'main' ? setSubView('main') : onClose()}>
             <Ionicons name="arrow-back" size={24} color={c.text} />
           </TouchableOpacity>
           <Text style={[styles.title, { color: c.text }]}>
@@ -192,7 +165,7 @@ export function ProfileSettingsModal({
                   { text: 'Cancel', style: 'cancel' },
                   { text: 'Unblock', onPress: async () => { await updatePref({ blockedUsers: arrayRemove(u.id) }); setBlockedUsers((p) => p.filter((x) => x.id !== u.id)); } },
                 ])}>
-                  <Text style={{ color: c.accentText, fontWeight: '700' }}>Unblock</Text>
+                  <Text style={{ color: BRAND, fontWeight: '700' }}>Unblock</Text>
                 </TouchableOpacity>
               </View>
             ))}
@@ -203,7 +176,7 @@ export function ProfileSettingsModal({
               <View key={u.id} style={[styles.row, { borderBottomColor: c.border }]}>
                 <Text style={{ color: c.text, fontWeight: '700', flex: 1 }}>@{u.username}</Text>
                 <TouchableOpacity onPress={async () => { await updatePref({ mutedUsers: arrayRemove(u.id) }); setMutedUsers((p) => p.filter((x) => x.id !== u.id)); }}>
-                  <Text style={{ color: c.accentText, fontWeight: '700' }}>Unmute</Text>
+                  <Text style={{ color: BRAND, fontWeight: '700' }}>Unmute</Text>
                 </TouchableOpacity>
               </View>
             ))}
@@ -218,7 +191,7 @@ export function ProfileSettingsModal({
                   <Image source={{ uri: u.photoUrl || u.avatar }} style={styles.av} />
                 ) : (
                   <View style={[styles.av, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}>
-                    <Ionicons name="person" size={16} color={BRAND_TEXT} />
+                    <Ionicons name="person" size={16} color="#111" />
                   </View>
                 )}
                 <Text style={{ color: c.text, fontWeight: '700', flex: 1 }}>@{u.username || 'Unavailable User'}</Text>
@@ -232,7 +205,7 @@ export function ProfileSettingsModal({
                     },
                   },
                 ])}>
-                  <Text style={{ color: c.accentText, fontWeight: '800' }}>Unhide</Text>
+                  <Text style={{ color: BRAND, fontWeight: '800' }}>Unhide</Text>
                 </TouchableOpacity>
               </View>
             ))}
@@ -247,33 +220,18 @@ export function ProfileSettingsModal({
               setSubView('main');
               Alert.alert('Saved', 'Hidden words updated.');
             }}>
-              <Text style={{ color: BRAND_TEXT, fontWeight: '800' }}>Save Words</Text>
+              <Text style={{ color: '#fff', fontWeight: '700' }}>Save Words</Text>
             </TouchableOpacity>
           </View>
         ) : subView === 'report' ? (
           <View style={{ padding: 16, gap: 12 }}>
             <TextInput style={[styles.input, { backgroundColor: c.input, borderColor: c.border, color: c.text, minHeight: 100 }]} multiline placeholder="Describe the issue..." placeholderTextColor={c.muted} value={bugText} onChangeText={setBugText} />
-            <TouchableOpacity style={[styles.btn, { backgroundColor: BRAND }]} onPress={submitBug}><Text style={{ color: BRAND_TEXT, fontWeight: '800' }}>Submit Report</Text></TouchableOpacity>
+            <TouchableOpacity style={[styles.btn, { backgroundColor: BRAND }]} onPress={submitBug}><Text style={{ color: '#fff', fontWeight: '700' }}>Submit Report</Text></TouchableOpacity>
           </View>
         ) : (
           <ScrollView contentContainerStyle={{ paddingBottom: 32 }}>
-            <TouchableOpacity
-              onPress={() => setHubOpen(true)}
-              style={{ flexDirection: 'row', alignItems: 'center', margin: 14, padding: 14, borderRadius: 14, backgroundColor: `${BRAND}22`, borderWidth: 1, borderColor: c.accentText }}
-            >
-              <Ionicons name="shield-checkmark" size={24} color={c.accentText} />
-              <View style={{ flex: 1, marginLeft: 12 }}>
-                <Text style={{ color: c.text, fontWeight: '800', fontSize: 15 }}>Privacy & Safety Hub</Text>
-                <Text style={{ color: c.muted, fontSize: 12, marginTop: 2 }}>
-                  Account privacy, Restricted, Story/DM/Live controls, Security & Data Export
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={20} color={c.accentText} />
-            </TouchableOpacity>
-
             <Text style={[styles.sec, { color: c.muted }]}>YOUR ACCOUNT</Text>
             {onOpenEdit && <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => { onClose(); onOpenEdit(); }}><Text style={{ color: c.text }}>Personal Details & Edit Profile</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>}
-            {onOpenCustomize && <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => { onClose(); onOpenCustomize(); }}><Text style={{ color: c.text }}>Profile Customization</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>}
             {onOpenPro && <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => { onClose(); onOpenPro(); }}><Text style={{ color: c.text, fontWeight: '600' }}>Professional Account & Dashboard</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>}
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={handlePasswordReset}><Text style={{ color: c.text }}>Password & Security (Reset Link)</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={downloadMyData}><Text style={{ color: c.text }}>Download Your Information</Text><Ionicons name="download-outline" size={18} color={c.muted} /></TouchableOpacity>
@@ -293,10 +251,10 @@ export function ProfileSettingsModal({
 
             <Text style={[styles.sec, { color: c.muted }]}>HOW OTHERS CAN INTERACT</Text>
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => { const n = cycle(['everyone', 'followers', 'off'], commentsControl); setCommentsControl(n); updatePref({ commentsControl: n }); }}>
-              <Text style={{ color: c.text }}>Comments Allowed</Text><Text style={{ color: c.accentText, fontWeight: '700', textTransform: 'capitalize' }}>{commentsControl}</Text>
+              <Text style={{ color: c.text }}>Comments Allowed</Text><Text style={{ color: BRAND, fontWeight: '700', textTransform: 'capitalize' }}>{commentsControl}</Text>
             </TouchableOpacity>
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => { const n = cycle(['everyone', 'following', 'none'], allowTags); setAllowTags(n); updatePref({ allowTags: n }); }}>
-              <Text style={{ color: c.text }}>Tags & Mentions</Text><Text style={{ color: c.accentText, fontWeight: '700', textTransform: 'capitalize' }}>{allowTags}</Text>
+              <Text style={{ color: c.text }}>Tags & Mentions</Text><Text style={{ color: BRAND, fontWeight: '700', textTransform: 'capitalize' }}>{allowTags}</Text>
             </TouchableOpacity>
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => setSubView('hiddenWords')}><Text style={{ color: c.text }}>Hidden Words</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>
 
@@ -307,7 +265,7 @@ export function ProfileSettingsModal({
             </TouchableOpacity>
             <View style={[styles.row, { borderBottomColor: c.border }]}><Text style={{ color: c.text }}>{t.darkMode}</Text><Switch value={isDark} onValueChange={() => { toggleTheme(); updatePref({ darkMode: !isDark }); }} trackColor={{ true: BRAND }} /></View>
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => { const n = cycle<Lang>(['English', 'Hindi', 'Hinglish'], lang); setLang(n); updatePref({ language: n }); }}>
-              <Text style={{ color: c.text }}>Language</Text><Text style={{ color: c.accentText, fontWeight: '700' }}>{lang}</Text>
+              <Text style={{ color: c.text }}>Language</Text><Text style={{ color: BRAND, fontWeight: '700' }}>{lang}</Text>
             </TouchableOpacity>
             <View style={[styles.row, { borderBottomColor: c.border }]}><Text style={{ color: c.text }}>{t.likeNotif}</Text><Switch value={notifLikes} onValueChange={(v) => { setNotifLikes(v); updatePref({ notifLikes: v }); }} trackColor={{ true: BRAND }} /></View>
             <View style={[styles.row, { borderBottomColor: c.border }]}><Text style={{ color: c.text }}>{t.commentNotif}</Text><Switch value={notifComments} onValueChange={(v) => { setNotifComments(v); updatePref({ notifComments: v }); }} trackColor={{ true: BRAND }} /></View>
@@ -320,18 +278,12 @@ export function ProfileSettingsModal({
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => Alert.alert('About Flevora', 'Flevora Social App v1.0.0\nShare Your World.')}><Text style={{ color: c.text }}>About Flevora (v1.0.0)</Text><Ionicons name="information-circle-outline" size={18} color={c.muted} /></TouchableOpacity>
 
             <Text style={[styles.sec, { color: c.muted }]}>LOGIN & ACCOUNT ACTIONS</Text>
-            <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={handleLogout}><Text style={{ color: c.accentText, fontWeight: '700' }}>Log Out</Text></TouchableOpacity>
+            <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={handleLogout}><Text style={{ color: BRAND, fontWeight: '700' }}>Log Out</Text></TouchableOpacity>
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={deactivateAccount}><Text style={{ color: '#F59E0B', fontWeight: '700' }}>Deactivate Account</Text></TouchableOpacity>
-            <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={deleteAccount}><Text style={{ color: c.danger, fontWeight: '700' }}>Delete Account Permanently</Text></TouchableOpacity>
+            <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => setDelOpen(true)}><Text style={{ color: '#EF4444', fontWeight: '700' }}>Delete Account Permanently</Text></TouchableOpacity>
           </ScrollView>
         )}
       </View>
-
-      <PrivacySafetyHubModal
-        visible={hubOpen}
-        onClose={() => setHubOpen(false)}
-        onOpenRequests={() => { setHubOpen(false); onClose(); onOpenRequests?.(); }}
-      />
       <CloseFriendsModal
         visible={cfOpen}
         myUid={uid}
@@ -340,6 +292,12 @@ export function ProfileSettingsModal({
         onClose={() => setCfOpen(false)}
       />
       <NotificationSettingsModal visible={notifSetOpen} uid={uid} onClose={() => setNotifSetOpen(false)} />
+      <AccountDeletionModal
+        visible={delOpen}
+        uid={uid}
+        onExportData={downloadMyData}
+        onClose={() => { setDelOpen(false); if (!auth.currentUser) onClose(); }}
+      />
     </Modal>
   );
 }
