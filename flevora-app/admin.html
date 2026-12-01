@@ -14,7 +14,7 @@
     .row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #F3F4F6; gap: 8px; flex-wrap: wrap; }
     input { width: 100%; padding: 10px; border: 1px solid #D1D5DB; border-radius: 8px; margin-bottom: 10px; box-sizing: border-box; }
     button { background: #8B5CF6; color: #fff; border: none; padding: 7px 12px; border-radius: 8px; cursor: pointer; font-weight: 600; }
-    .red { background: #EF4444; } .gray { background: #6B7280; } .green { background: #10B981; } .blue { background: #3B82F6; }
+    .red { background: #EF4444; } .gray { background: #6B7280; } .green { background: #10B981; } .blue { background: #3B82F6; } .amber { background: #F59E0B; }
   </style>
 </head>
 <body>
@@ -36,22 +36,23 @@
       </div>
     </div>
     <div class="grid" id="stats"></div>
-    <div class="card"><h3>Account Appeals</h3><div id="appeals">Loading...</div></div>
-    <div class="card"><h3>Reported Content</h3><div id="reports">Loading...</div></div>
+    <div class="card"><h3>Account & Content Appeals</h3><div id="appeals">Loading...</div></div>
+    <div class="card"><h3>Reported Content Queue</h3><div id="reports">Loading...</div></div>
     <div class="card">
       <h3>User Management</h3>
       <input id="uSearch" placeholder="Search users by @username..." oninput="renderUsers()" />
       <div id="users">Loading...</div>
     </div>
     <div class="card"><h3>All Posts & Reels</h3><div id="posts">Loading...</div></div>
-    <div class="card"><h3>Audit Logs</h3><div id="logs">Loading...</div></div>
+    <div class="card"><h3>Immutable Admin Audit Logs (Read-Only)</h3><div id="logs">Loading...</div></div>
   </div>
 
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
     import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-    import { getFirestore, collection, getDocs, doc, updateDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+    import { getFirestore, collection, getDocs, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
+    const API_URL = "https://flevora-backend.vercel.app/api/moderation";
     const app = initializeApp({
       apiKey: "AIzaSyBV63crlJvOorayDbWoeP4bbtDF0VNxGHE",
       authDomain: "flevora-fb8bb.firebaseapp.com",
@@ -67,6 +68,18 @@
     window.login = async () => { try { await signInWithEmailAndPassword(auth, em.value.trim(), pw.value); } catch (e) { err.innerText = e.message; } };
     window.logout = () => signOut(auth);
 
+    async function callModeration(method, payload = null, query = '') {
+      const token = await auth.currentUser.getIdToken();
+      const res = await fetch(`${API_URL}${query}`, {
+        method,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: payload ? JSON.stringify(payload) : undefined,
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+      return json;
+    }
+
     onAuthStateChanged(auth, async (u) => {
       if (!u) { loginBox.style.display = 'block'; dash.style.display = 'none'; return; }
       const token = await u.getIdTokenResult(true);
@@ -79,30 +92,33 @@
     });
 
     async function loadAll() {
-      const [us, ps, ss, rs, aps, ls] = await Promise.all([
-        getDocs(collection(db, 'users')), getDocs(collection(db, 'posts')),
-        getDocs(collection(db, 'stories')), getDocs(collection(db, 'reports')),
-        getDocs(collection(db, 'appeals')), getDocs(collection(db, 'audit_logs')).catch(() => ({ docs: [] }))
+      const [modData, us, ps, ss] = await Promise.all([
+        callModeration('GET', null, '?view=adminDashboard'),
+        getDocs(collection(db, 'users')),
+        getDocs(collection(db, 'posts')),
+        getDocs(collection(db, 'stories')),
       ]);
       allUsers = us.docs.map(d => ({ id: d.id, ...d.data() }));
       allPosts = ps.docs.map(d => ({ id: d.id, ...d.data() }));
       allStories = ss.docs.map(d => ({ id: d.id, ...d.data() }));
-      const reps = rs.docs.map(d => ({ id: d.id, ...d.data() }));
-      const apps = aps.docs.map(d => ({ id: d.id, ...d.data() }));
-      const logs = ls.docs.map(d => ({ id: d.id, ...d.data() }));
+      const reps = modData.reports || [];
+      const apps = modData.appeals || [];
+      const logs = modData.logs || [];
 
       backupCache = {
         users: allUsers.map(({ id, username, status, isVerified }) => ({ id, username, status, isVerified })),
         postsCount: allPosts.length, reportsCount: reps.length, exportedAt: new Date().toISOString()
       };
       stats.innerHTML = [
-        ['Users', allUsers.length], ['Posts', allPosts.length], ['Stories', allStories.length], ['Reports', reps.length]
+        ['Users', allUsers.length], ['Posts', allPosts.length],
+        ['Pending Reports', modData.summary?.pendingReports ?? reps.length],
+        ['Open Appeals', modData.summary?.openAppeals ?? apps.length],
       ].map(([k, v]) => `<div class="stat"><div class="num">${v}</div><div>${k}</div></div>`).join('');
 
-      appeals.innerHTML = apps.map(a => `<div class="row"><div><b>${esc(a.uid)}</b>: ${esc(a.reason || a.message)} (${esc(a.status)})</div><div><button class="green" onclick="reviewAppeal('${a.id}','${a.uid}','approved')">Approve</button> <button class="red" onclick="reviewAppeal('${a.id}','${a.uid}','rejected')">Reject</button></div></div>`).join('') || 'None';
-      reports.innerHTML = reps.map(r => `<div class="row"><div><b>${esc(r.type)}</b> (${esc(r.status)})</div><div><button class="green" onclick="setReport('${r.id}','resolved')">Resolve</button> <button class="red" onclick="setReport('${r.id}','dismissed')">Dismiss</button></div></div>`).join('') || 'None';
-      posts.innerHTML = allPosts.slice(0, 30).map(p => `<div class="row"><div>@${esc(p.username)} — ${esc(p.caption)}</div><button class="red" onclick="delPost('${p.id}')">Delete</button></div>`).join('') || 'None';
-      logs.innerHTML = logs.slice(0, 30).map(l => `<div class="row"><div>${esc(l.action)} (${esc(l.targetId)})</div></div>`).join('') || 'No logs';
+      appeals.innerHTML = apps.map(a => `<div class="row"><div><b>${esc(a.uid)}</b>: ${esc(a.reason || a.message)} (<b>${esc(a.status)}</b>)</div><div><button class="green" onclick="reviewAppeal('${a.id}','approved')">Approve</button> <button class="amber" onclick="reviewAppeal('${a.id}','more_info_requested')">Ask Info</button> <button class="red" onclick="reviewAppeal('${a.id}','rejected')">Reject</button></div></div>`).join('') || 'None';
+      reports.innerHTML = reps.map(r => `<div class="row"><div><b>${esc(r.targetType || r.type)}</b> • ${esc(r.reason)} (${esc(r.status)})</div><div><button class="amber" onclick="setReport('${r.id}','under_review')">Review</button> <button class="green" onclick="setReport('${r.id}','action_taken')">Action Taken</button> <button class="gray" onclick="setReport('${r.id}','dismissed')">Dismiss</button></div></div>`).join('') || 'None';
+      posts.innerHTML = allPosts.slice(0, 30).map(p => `<div class="row"><div>@${esc(p.username)} — ${esc(p.caption)} (${p.isDeleted ? 'Removed' : 'Live'})</div><div><button class="${p.isDeleted ? 'green' : 'red'}" onclick="togglePost('${p.id}','${p.uid}','${p.mediaType === 'video' ? 'reel' : 'post'}',${!p.isDeleted})">${p.isDeleted ? 'Restore' : 'Remove'}</button></div></div>`).join('') || 'None';
+      logs.innerHTML = logs.slice(0, 40).map(l => `<div class="row"><div><b>${esc(l.action)}</b> • ${esc(l.targetType)}:${esc(l.targetId)} — ${esc(l.reason)}</div><small>${new Date(l.createdAtMs || 0).toLocaleString()}</small></div>`).join('') || 'No logs';
       renderUsers();
     }
 
@@ -112,17 +128,32 @@
         <div class="row">
           <div><b>@${esc(u.username)}</b> (${esc(u.status || 'active')}) ${u.isVerified ? '✓' : ''}</div>
           <div>
-            <button class="blue" onclick="toggleVerify('${u.id}',${!u.isVerified})">${u.isVerified ? 'Unverify' : 'Verify'}</button>
-            <button class="red" onclick="toggleSuspend('${u.id}','${u.status === 'suspended' ? 'active' : 'suspended'}')">${u.status === 'suspended' ? 'Activate' : 'Suspend'}</button>
+            <button class="blue" onclick="modUser('${u.id}','${u.isVerified ? 'removeVerified' : 'grantVerified'}')">${u.isVerified ? 'Unverify' : 'Verify'}</button>
+            <button class="amber" onclick="modUser('${u.id}','${u.status === 'suspended' ? 'unsuspendAccount' : 'suspendAccount'}')">${u.status === 'suspended' ? 'Unsuspend' : 'Suspend'}</button>
+            <button class="red" onclick="modUser('${u.id}','banAccount')">Ban</button>
           </div>
         </div>`).join('') || 'None';
     };
 
-    window.toggleVerify = async (id, v) => { await updateDoc(doc(db, 'users', id), { isVerified: v }); loadAll(); };
-    window.toggleSuspend = async (id, st) => { await updateDoc(doc(db, 'users', id), { status: st }); loadAll(); };
-    window.reviewAppeal = async (id, uid, st) => { await updateDoc(doc(db, 'appeals', id), { status: st }); if (st === 'approved') await updateDoc(doc(db, 'users', uid), { status: 'active' }); loadAll(); };
-    window.setReport = async (id, st) => { await updateDoc(doc(db, 'reports', id), { status: st }); loadAll(); };
-    window.delPost = async (id) => { await deleteDoc(doc(db, 'posts', id)); loadAll(); };
+    window.modUser = async (targetUid, action) => {
+      const reason = prompt(`Reason for ${action}:`);
+      if (!reason) return;
+      try { await callModeration('POST', { action, targetUid, reason }); loadAll(); } catch (e) { alert(e.message); }
+    };
+    window.reviewAppeal = async (appealId, decision) => {
+      const reason = prompt(`Decision reason for ${decision}:`);
+      if (!reason) return;
+      try { await callModeration('POST', { action: 'reviewAppeal', appealId, decision, reason }); loadAll(); } catch (e) { alert(e.message); }
+    };
+    window.setReport = async (reportId, status) => {
+      const reason = prompt(`Resolution note for ${status}:`) || status;
+      try { await callModeration('POST', { action: 'updateReportStatus', reportId, status, reason }); loadAll(); } catch (e) { alert(e.message); }
+    };
+    window.togglePost = async (targetId, targetOwnerUid, targetType, remove) => {
+      const reason = prompt(`Reason to ${remove ? 'remove' : 'restore'} ${targetType}:`);
+      if (!reason) return;
+      try { await callModeration('POST', { action: remove ? 'removeContent' : 'restoreContent', targetType, targetId, targetOwnerUid, reason }); loadAll(); } catch (e) { alert(e.message); }
+    };
     window.cleanStories = async () => { const now = Date.now(); for (const s of allStories) if (s.expiresAt && s.expiresAt <= now) await deleteDoc(doc(db, 'stories', s.id)); loadAll(); };
     window.downloadBackup = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(backupCache, null, 2)], { type: 'application/json' })); a.download = 'flevora_backup.json'; a.click(); };
   </script>
