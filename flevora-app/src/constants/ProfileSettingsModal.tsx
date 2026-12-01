@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
-  View, Text, Modal, Switch, TouchableOpacity, ScrollView, StyleSheet, Alert, Share, TextInput, Image,
+  View, Text, Modal, Switch, TouchableOpacity, ScrollView, StyleSheet, Alert, TextInput, Image,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { signOut, sendPasswordResetEmail } from 'firebase/auth';
-import { doc, getDoc, updateDoc, arrayRemove, addDoc, collection, query, where, getDocs, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, updateDoc, arrayRemove, addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../config';
 import { useTheme, BRAND } from './theme';
 import { useLang, Lang } from './i18n';
@@ -14,6 +14,7 @@ import { CloseFriendsModal } from './CloseFriendsModal';
 import { NotificationSettingsModal } from './NotificationSettingsModal';
 import { unregisterDevicePushToken } from './push';
 import { AccountDeletionModal } from './AccountDeletionModal';
+import { DataExportModal } from './DataExportModal';
 
 export function ProfileSettingsModal({
   visible, onClose, onOpenEdit, onOpenRequests, onOpenPro,
@@ -42,6 +43,7 @@ export function ProfileSettingsModal({
   const [cfOpen, setCfOpen] = useState(false);
   const [notifSetOpen, setNotifSetOpen] = useState(false);
   const [delOpen, setDelOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [subView, setSubView] = useState<'main' | 'blocked' | 'muted' | 'hiddenCreators' | 'hiddenWords' | 'report'>('main');
   const [bugText, setBugText] = useState('');
 
@@ -83,16 +85,6 @@ export function ProfileSettingsModal({
     if (!email) return;
     await sendPasswordResetEmail(auth, email);
     Alert.alert('Email Sent', `Password reset link sent to ${email}.`);
-  };
-
-  const downloadMyData = async () => {
-    if (!uid) return;
-    const [uSnap, pSnap] = await Promise.all([
-      getDoc(doc(db, 'users', uid)),
-      getDocs(query(collection(db, 'posts'), where('uid', '==', uid))),
-    ]);
-    const payload = { profile: uSnap.data() || {}, posts: pSnap.docs.map((d) => ({ id: d.id, ...d.data() })), exportedAt: new Date().toISOString() };
-    await Share.share({ message: JSON.stringify(payload, null, 2), title: 'Flevora Data Export' });
   };
 
   const handleLogout = () => {
@@ -234,7 +226,7 @@ export function ProfileSettingsModal({
             {onOpenEdit && <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => { onClose(); onOpenEdit(); }}><Text style={{ color: c.text }}>Personal Details & Edit Profile</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>}
             {onOpenPro && <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => { onClose(); onOpenPro(); }}><Text style={{ color: c.text, fontWeight: '600' }}>Professional Account & Dashboard</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>}
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={handlePasswordReset}><Text style={{ color: c.text }}>Password & Security (Reset Link)</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>
-            <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={downloadMyData}><Text style={{ color: c.text }}>Download Your Information</Text><Ionicons name="download-outline" size={18} color={c.muted} /></TouchableOpacity>
+            <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => setExportOpen(true)}><Text style={{ color: c.text }}>Download Your Information</Text><Ionicons name="download-outline" size={18} color={c.muted} /></TouchableOpacity>
 
             <Text style={[styles.sec, { color: c.muted }]}>WHO CAN SEE YOUR CONTENT</Text>
             <View style={[styles.row, { borderBottomColor: c.border }]}><Text style={{ color: c.text }}>{t.privateAcc}</Text><Switch value={isPrivate} onValueChange={(v) => { setIsPrivate(v); updatePref({ isPrivate: v }); }} trackColor={{ true: BRAND }} /></View>
@@ -295,9 +287,10 @@ export function ProfileSettingsModal({
       <AccountDeletionModal
         visible={delOpen}
         uid={uid}
-        onExportData={downloadMyData}
+        onExportData={() => { setDelOpen(false); setExportOpen(true); }}
         onClose={() => { setDelOpen(false); if (!auth.currentUser) onClose(); }}
       />
+      <DataExportModal visible={exportOpen} uid={uid} isDeleting={userData?.status === 'deleting'} onClose={() => setExportOpen(false)} />
     </Modal>
   );
 }
