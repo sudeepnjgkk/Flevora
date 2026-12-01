@@ -396,7 +396,7 @@ export function ProfessionalDashboardModal({
                 </View>
               </View>
             )}
-                            {tab === 'insights' && (
+                        {tab === 'insights' && (
               <View>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
                   {(['all', 'post', 'reel', 'branded'] as ContentFilter[]).map((f) => (
@@ -940,7 +940,7 @@ const styles = StyleSheet.create({
   kpiVal: { fontSize: 22, fontWeight: '900', marginBottom: 2 },
   chartWrap: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', height: 140 },
   chartCol: { flex: 1, alignItems: 'center', height: '100%', justifyContent: 'flex-end' },
-  chartTrack: { width: 18, height: 90, borderRadius: 9, justifyContent: 'hidden', overflow: 'hidden' },
+  chartTrack: { width: 18, height: 90, borderRadius: 9, justifyContent: 'flex-end', overflow: 'hidden' },
   chartBar: { width: '100%', borderRadius: 9 },
   checkRow: { flexDirection: 'row', alignItems: 'center', marginTop: 10 },
   sortPill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 12 },
