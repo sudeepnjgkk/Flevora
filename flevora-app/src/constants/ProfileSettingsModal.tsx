@@ -5,7 +5,6 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { signOut, sendPasswordResetEmail } from 'firebase/auth';
-import { SecuritySessionsModal } from './SecuritySessionsModal';
 import { doc, getDoc, updateDoc, arrayRemove, addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../config';
 import { useTheme, BRAND } from './theme';
@@ -16,6 +15,7 @@ import { NotificationSettingsModal } from './NotificationSettingsModal';
 import { unregisterDevicePushToken } from './push';
 import { AccountDeletionModal } from './AccountDeletionModal';
 import { DataExportModal } from './DataExportModal';
+import { SecuritySessionsModal } from './SecuritySessionsModal';
 
 export function ProfileSettingsModal({
   visible, onClose, onOpenEdit, onOpenRequests, onOpenPro,
@@ -45,6 +45,7 @@ export function ProfileSettingsModal({
   const [notifSetOpen, setNotifSetOpen] = useState(false);
   const [delOpen, setDelOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [secOpen, setSecOpen] = useState(false);
   const [subView, setSubView] = useState<'main' | 'blocked' | 'muted' | 'hiddenCreators' | 'hiddenWords' | 'report'>('main');
   const [bugText, setBugText] = useState('');
 
@@ -227,6 +228,7 @@ export function ProfileSettingsModal({
             {onOpenEdit && <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => { onClose(); onOpenEdit(); }}><Text style={{ color: c.text }}>Personal Details & Edit Profile</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>}
             {onOpenPro && <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => { onClose(); onOpenPro(); }}><Text style={{ color: c.text, fontWeight: '600' }}>Professional Account & Dashboard</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>}
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={handlePasswordReset}><Text style={{ color: c.text }}>Password & Security (Reset Link)</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>
+            <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => setSecOpen(true)}><Text style={{ color: c.text }}>Active Sessions, Logout All & 2FA</Text><Ionicons name="chevron-forward" size={18} color={c.muted} /></TouchableOpacity>
             <TouchableOpacity style={[styles.row, { borderBottomColor: c.border }]} onPress={() => setExportOpen(true)}><Text style={{ color: c.text }}>Download Your Information</Text><Ionicons name="download-outline" size={18} color={c.muted} /></TouchableOpacity>
 
             <Text style={[styles.sec, { color: c.muted }]}>WHO CAN SEE YOUR CONTENT</Text>
@@ -292,6 +294,7 @@ export function ProfileSettingsModal({
         onClose={() => { setDelOpen(false); if (!auth.currentUser) onClose(); }}
       />
       <DataExportModal visible={exportOpen} uid={uid} isDeleting={userData?.status === 'deleting'} onClose={() => setExportOpen(false)} />
+      <SecuritySessionsModal visible={secOpen} uid={uid} onClose={() => setSecOpen(false)} />
     </Modal>
   );
 }
