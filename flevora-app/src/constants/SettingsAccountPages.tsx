@@ -49,10 +49,13 @@ export function AccountDetailsPage({ user, onOpenEdit }: { user: any; onOpenEdit
 }
 
 export function PasswordSecurityPage({ user }: { user: any }) {
+export function PasswordSecurityPage({ user }: { user: any }) {
   const { c } = useTheme();
   const [curPass, setCurPass] = useState('');
   const [newPass, setNewPass] = useState('');
   const [saving, setSaving] = useState(false);
+  const [secOpen, setSecOpen] = useState(false);
+  const uid = auth.currentUser?.uid || '';
 
   const changePass = async () => {
     const u = auth.currentUser;
@@ -83,7 +86,15 @@ export function PasswordSecurityPage({ user }: { user: any }) {
 
   return (
     <ScrollView contentContainerStyle={styles.pad}>
-      <Text style={[styles.sec, { color: c.muted }]}>CHANGE PASSWORD</Text>
+      <Text style={[styles.sec, { color: c.muted }]}>SESSIONS & TWO-FACTOR AUTH</Text>
+      <TouchableOpacity onPress={() => setSecOpen(true)} style={[styles.cardRow, { backgroundColor: c.card, borderColor: c.border, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }]}>
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: c.text, fontWeight: '700' }}>Where You're Logged In & Email 2FA</Text>
+          <Text style={{ color: c.muted, fontSize: 12, marginTop: 2 }}>Active devices, log out all devices, OTP 2FA & recovery codes</Text>
+        </View>
+        <Ionicons name="chevron-forward" size={18} color={c.muted} />
+      </TouchableOpacity>
+      <Text style={[styles.sec, { color: c.muted, marginTop: 6 }]}>CHANGE PASSWORD</Text>
       <TextInput style={[styles.input, { backgroundColor: c.input, borderColor: c.border, color: c.text }]} placeholder="Current Password" placeholderTextColor={c.muted} secureTextEntry value={curPass} onChangeText={setCurPass} />
       <TextInput style={[styles.input, { backgroundColor: c.input, borderColor: c.border, color: c.text }]} placeholder="New Password (min 6 chars)" placeholderTextColor={c.muted} secureTextEntry value={newPass} onChangeText={setNewPass} />
       <TouchableOpacity onPress={changePass} disabled={saving} style={[styles.btn, { backgroundColor: BRAND }]}>
@@ -98,6 +109,7 @@ export function PasswordSecurityPage({ user }: { user: any }) {
         <Text style={{ color: c.muted, fontSize: 12, marginTop: 2 }}>Last active: {lastSeen}</Text>
         <Text style={{ color: c.muted, fontSize: 12 }}>Status: {user?.isOnline ? 'Online' : 'Offline'}</Text>
       </View>
+      <SecuritySessionsModal visible={secOpen} uid={uid} onClose={() => setSecOpen(false)} />
     </ScrollView>
   );
 }
