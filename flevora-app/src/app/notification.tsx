@@ -8,6 +8,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db } from '../config';
 import { useTheme, BRAND, BRAND_TEXT } from '../constants/theme';
+import { ScheduledContentModal } from '../constants/ScheduledContentModal';
 
 const FILTERS = ['All', 'Follows', 'Comments', 'Likes'] as const;
 
@@ -27,6 +28,7 @@ export default function NotificationScreen() {
   const [reqUsers, setReqUsers] = useState<any[]>([]);
   const [filter, setFilter] = useState<typeof FILTERS[number]>('All');
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [schedModalOpen, setSchedModalOpen] = useState(false);
   const uid = auth.currentUser?.uid || '';
 
   useEffect(() => {
@@ -79,6 +81,19 @@ export default function NotificationScreen() {
     }
   };
 
+  const handlePress = (item: any) => {
+    markRead(item.id);
+    if (item.type === 'scheduled_published') {
+      router.push('/profile' as any);
+      return;
+    }
+    if (item.type === 'scheduled_failed') {
+      setSchedModalOpen(true);
+      return;
+    }
+    if (item.fromUid) router.push(`/user/${item.fromUid}` as any);
+  };
+
   const visible = items.filter((i) => {
     if (filter === 'Follows') return i.type?.includes('follow');
     if (filter === 'Comments') return i.type === 'comment' || i.type === 'mention' || i.type === 'reply';
@@ -125,11 +140,12 @@ export default function NotificationScreen() {
           return (
             <TouchableOpacity
               style={[styles.row, { borderBottomColor: c.border, backgroundColor: item.read ? c.background : c.card }]}
-              onPress={() => { markRead(item.id); if (item.fromUid) router.push(`/user/${item.fromUid}` as any); }}
+              onPress={() => handlePress(item)}
             >
               <View style={[styles.av, { backgroundColor: c.input }]}>
                 <Ionicons
                   name={
+                    item.type?.startsWith('scheduled_') ? 'calendar' :
                     item.type === 'collab_invite' ? 'people' :
                     item.type?.includes('follow') ? 'person-add' :
                     item.type === 'comment' ? 'chatbubble' : 'heart'
@@ -165,6 +181,7 @@ export default function NotificationScreen() {
           );
         }}
       />
+      <ScheduledContentModal visible={schedModalOpen} onClose={() => setSchedModalOpen(false)} />
     </View>
   );
 }
