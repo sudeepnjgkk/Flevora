@@ -5,6 +5,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { signOut, sendPasswordResetEmail } from 'firebase/auth';
+import { SecuritySessionsModal } from './SecuritySessionsModal';
 import { doc, getDoc, updateDoc, arrayRemove, addDoc, collection, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../config';
 import { useTheme, BRAND } from './theme';
