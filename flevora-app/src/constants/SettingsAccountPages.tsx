@@ -8,7 +8,6 @@ import {
   EmailAuthProvider, reauthenticateWithCredential, updatePassword,
   sendPasswordResetEmail, signOut,
 } from 'firebase/auth';
-import { SecuritySessionsModal } from './SecuritySessionsModal';
 import {
   doc, updateDoc, addDoc, collection, query, where, getDocs, serverTimestamp,
 } from 'firebase/firestore';
@@ -17,6 +16,7 @@ import { useTheme, BRAND } from './theme';
 import { unregisterDevicePushToken } from './push';
 import { AccountDeletionModal } from './AccountDeletionModal';
 import { DataExportModal } from './DataExportModal';
+import { SecuritySessionsModal } from './SecuritySessionsModal';
 
 export function AccountDetailsPage({ user, onOpenEdit }: { user: any; onOpenEdit?: () => void }) {
   const { c } = useTheme();
@@ -48,7 +48,6 @@ export function AccountDetailsPage({ user, onOpenEdit }: { user: any; onOpenEdit
   );
 }
 
-export function PasswordSecurityPage({ user }: { user: any }) {
 export function PasswordSecurityPage({ user }: { user: any }) {
   const { c } = useTheme();
   const [curPass, setCurPass] = useState('');
