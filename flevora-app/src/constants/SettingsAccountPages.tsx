@@ -15,6 +15,7 @@ import { auth, db } from '../config';
 import { useTheme, BRAND } from './theme';
 import { unregisterDevicePushToken } from './push';
 import { AccountDeletionModal } from './AccountDeletionModal';
+import { DataExportModal } from './DataExportModal';
 
 export function AccountDetailsPage({ user, onOpenEdit }: { user: any; onOpenEdit?: () => void }) {
   const { c } = useTheme();
@@ -103,6 +104,7 @@ export function PasswordSecurityPage({ user }: { user: any }) {
 export function DeactivateDeletePage({ uid, onDone }: { uid: string; onDone: () => void }) {
   const { c } = useTheme();
   const [delOpen, setDelOpen] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
 
   const deactivate = () => {
     Alert.alert('Deactivate Account', 'Your profile and posts will be hidden until you log back in.', [
@@ -141,9 +143,10 @@ export function DeactivateDeletePage({ uid, onDone }: { uid: string; onDone: () 
       <AccountDeletionModal
         visible={delOpen}
         uid={uid}
-        onExportData={() => exportUserInformation(uid)}
+        onExportData={() => { setDelOpen(false); setExportOpen(true); }}
         onClose={() => { setDelOpen(false); if (!auth.currentUser) onDone(); }}
       />
+      <DataExportModal visible={exportOpen} uid={uid} onClose={() => setExportOpen(false)} />
     </ScrollView>
   );
 }
