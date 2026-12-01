@@ -6,13 +6,15 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import {
   EmailAuthProvider, reauthenticateWithCredential, updatePassword,
-  sendPasswordResetEmail, signOut, deleteUser,
+  sendPasswordResetEmail, signOut,
 } from 'firebase/auth';
 import {
-  doc, updateDoc, deleteDoc, addDoc, collection, query, where, getDocs, serverTimestamp,
+  doc, updateDoc, addDoc, collection, query, where, getDocs, serverTimestamp,
 } from 'firebase/firestore';
 import { auth, db } from '../config';
 import { useTheme, BRAND } from './theme';
+import { unregisterDevicePushToken } from './push';
+import { AccountDeletionModal } from './AccountDeletionModal';
 
 export function AccountDetailsPage({ user, onOpenEdit }: { user: any; onOpenEdit?: () => void }) {
   const { c } = useTheme();
@@ -100,8 +102,7 @@ export function PasswordSecurityPage({ user }: { user: any }) {
 
 export function DeactivateDeletePage({ uid, onDone }: { uid: string; onDone: () => void }) {
   const { c } = useTheme();
-  const [confirmPass, setConfirmPass] = useState('');
-  const [busy, setBusy] = useState(false);
+  const [delOpen, setDelOpen] = useState(false);
 
   const deactivate = () => {
     Alert.alert('Deactivate Account', 'Your profile and posts will be hidden until you log back in.', [
@@ -110,41 +111,10 @@ export function DeactivateDeletePage({ uid, onDone }: { uid: string; onDone: () 
         text: 'Deactivate',
         style: 'destructive',
         onPress: async () => {
+          await unregisterDevicePushToken(uid);
           await updateDoc(doc(db, 'users', uid), { status: 'deactivated', isOnline: false });
           onDone();
           await signOut(auth);
-        },
-      },
-    ]);
-  };
-
-  const deleteForever = () => {
-    Alert.alert('Delete Permanently?', 'All your posts, stories, and profile data will be permanently deleted.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete Forever',
-        style: 'destructive',
-        onPress: async () => {
-          const u = auth.currentUser;
-          if (!u) return;
-          setBusy(true);
-          try {
-            if (u.email && confirmPass) {
-              await reauthenticateWithCredential(u, EmailAuthProvider.credential(u.email, confirmPass));
-            }
-            const [pSnap, sSnap] = await Promise.all([
-              getDocs(query(collection(db, 'posts'), where('uid', '==', uid))),
-              getDocs(query(collection(db, 'stories'), where('uid', '==', uid))),
-            ]);
-            await Promise.all([...pSnap.docs.map((d) => deleteDoc(d.ref)), ...sSnap.docs.map((d) => deleteDoc(d.ref))]);
-            await deleteDoc(doc(db, 'users', uid));
-            await deleteUser(u);
-            onDone();
-          } catch {
-            Alert.alert('Re-authentication Required', 'Enter your password above or log out and sign in again before deleting.');
-          } finally {
-            setBusy(false);
-          }
         },
       },
     ]);
@@ -161,12 +131,19 @@ export function DeactivateDeletePage({ uid, onDone }: { uid: string; onDone: () 
       </View>
       <View style={[styles.cardRow, { backgroundColor: c.card, borderColor: c.border }]}>
         <Text style={{ color: '#EF4444', fontWeight: '700', fontSize: 15 }}>Permanent Deletion</Text>
-        <Text style={{ color: c.muted, fontSize: 12, marginTop: 4 }}>Irreversible. Removes your profile, posts, and stories. Subcollection comments require admin/backend cleanup.</Text>
-        <TextInput style={[styles.input, { backgroundColor: c.input, borderColor: c.border, color: c.text, marginTop: 10 }]} placeholder="Confirm Password (for email login)" placeholderTextColor={c.muted} secureTextEntry value={confirmPass} onChangeText={setConfirmPass} />
-        <TouchableOpacity onPress={deleteForever} disabled={busy} style={[styles.btn, { backgroundColor: '#EF4444', marginTop: 8 }]}>
-          {busy ? <ActivityIndicator color="#fff" /> : <Text style={{ color: '#fff', fontWeight: '700' }}>Delete Account Permanently</Text>}
+        <Text style={{ color: c.muted, fontSize: 12, marginTop: 4 }}>
+          Irreversible. Permanently removes your profile, posts, reels, stories, scheduled posts, device tokens, and uploaded Cloudinary media.
+        </Text>
+        <TouchableOpacity onPress={() => setDelOpen(true)} style={[styles.btn, { backgroundColor: '#EF4444', marginTop: 10 }]}>
+          <Text style={{ color: '#fff', fontWeight: '700' }}>Delete Account Permanently</Text>
         </TouchableOpacity>
       </View>
+      <AccountDeletionModal
+        visible={delOpen}
+        uid={uid}
+        onExportData={() => exportUserInformation(uid)}
+        onClose={() => { setDelOpen(false); if (!auth.currentUser) onDone(); }}
+      />
     </ScrollView>
   );
 }
@@ -309,4 +286,3 @@ const styles = StyleSheet.create({
   btn: { paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
   pill: { flex: 1, paddingVertical: 10, borderRadius: 10, alignItems: 'center', minWidth: 64 },
 });
-         
