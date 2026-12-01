@@ -25,6 +25,7 @@ import { PushPermissionModal } from '../constants/PushPermissionModal';
 import { ErrorBoundary } from '../constants/ErrorBoundary';
 import { AuthScreen } from '../constants/AuthScreen';
 import { DmCallOverlayModal } from '../constants/DmCallOverlayModal';
+import { AccountDeletionModal } from '../constants/AccountDeletionModal';
 
 configureForegroundNotifications();
 WebBrowser.maybeCompleteAuthSession();
@@ -53,6 +54,7 @@ function AppContent() {
   const [username, setUsername] = useState('');
   const [pushPromptOpen, setPushPromptOpen] = useState(false);
   const [incomingCall, setIncomingCall] = useState<any>(null);
+  const [deletingOpen, setDeletingOpen] = useState(false);
   const prevUidRef = useRef<string>('');
   const pendingRouteRef = useRef<string | null>(null);
 
@@ -133,12 +135,14 @@ function AppContent() {
   }, [loading, user]);
 
   useEffect(() => {
-    if (!user) { setAvatar(''); setIncomingCall(null); return; }
+    if (!user) { setAvatar(''); setIncomingCall(null); setDeletingOpen(false); return; }
     const uUser = onSnapshot(doc(db, 'users', user.uid), (s) => {
       if (!s.exists()) return;
       const d = s.data();
       setAvatar(d.avatar || '');
-      if (d.status === 'suspended') {
+      if (d.status === 'deleting') {
+        setDeletingOpen(true);
+      } else if (d.status === 'suspended') {
         Alert.alert('Account Suspended', 'Your account is suspended. Submit an appeal?', [
           { text: 'Log Out', style: 'cancel', onPress: () => signOut(auth) },
           {
@@ -252,6 +256,7 @@ function AppContent() {
       </Tabs>
       <PushPermissionModal visible={pushPromptOpen} uid={user.uid} onClose={() => setPushPromptOpen(false)} />
       {incomingCall && <DmCallOverlayModal visible={!!incomingCall} initialCall={incomingCall} myUid={user.uid} onClose={() => setIncomingCall(null)} />}
+      <AccountDeletionModal visible={deletingOpen} uid={user.uid} onClose={() => { if (!auth.currentUser) setDeletingOpen(false); }} />
     </>
   );
 }
