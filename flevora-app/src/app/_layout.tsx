@@ -26,6 +26,8 @@ import { ErrorBoundary } from '../constants/ErrorBoundary';
 import { AuthScreen } from '../constants/AuthScreen';
 import { DmCallOverlayModal } from '../constants/DmCallOverlayModal';
 import { AccountDeletionModal } from '../constants/AccountDeletionModal';
+import { clearLocalSessionId, getOrCreateSessionId, registerCurrentSession } from '../constants/securitySessionsSystem';
+import { TwoFactorChallengeModal } from '../constants/SecuritySessionsModal';
 
 configureForegroundNotifications();
 WebBrowser.maybeCompleteAuthSession();
@@ -55,6 +57,7 @@ function AppContent() {
   const [pushPromptOpen, setPushPromptOpen] = useState(false);
   const [incomingCall, setIncomingCall] = useState<any>(null);
   const [deletingOpen, setDeletingOpen] = useState(false);
+  const [twoFaRequired, setTwoFaRequired] = useState(false);
   const prevUidRef = useRef<string>('');
   const pendingRouteRef = useRef<string | null>(null);
 
@@ -98,12 +101,20 @@ function AppContent() {
         updateDoc(doc(db, 'users', u.uid), { isOnline: true, lastSeen: serverTimestamp() }).catch(() => {});
         syncDevicePushToken(u.uid, false);
         shouldShowPushRationale().then((show) => { if (show) setPushPromptOpen(true); }).catch(() => {});
+        registerCurrentSession().then((res) => {
+          if (res?.twoFactorRequired) setTwoFaRequired(true);
+        });
+      } else {
+        setTwoFaRequired(false);
       }
     });
     const sub = AppState.addEventListener('change', (state) => {
       if (auth.currentUser) {
         updateDoc(doc(db, 'users', auth.currentUser.uid), { isOnline: state === 'active', lastSeen: serverTimestamp() }).catch(() => {});
-        if (state === 'active') syncDevicePushToken(auth.currentUser.uid, false);
+        if (state === 'active') {
+          syncDevicePushToken(auth.currentUser.uid, false);
+          registerCurrentSession().then((res) => { if (res?.twoFactorRequired) setTwoFaRequired(true); });
+        }
       }
     });
     const tokSub = Notifications.addPushTokenListener(() => {
@@ -136,6 +147,18 @@ function AppContent() {
 
   useEffect(() => {
     if (!user) { setAvatar(''); setIncomingCall(null); setDeletingOpen(false); return; }
+    let unsubSess = () => {};
+    getOrCreateSessionId().then((sid) => {
+      unsubSess = onSnapshot(doc(db, 'users', user.uid, 'security_sessions', sid), async (ss) => {
+        if (ss.exists() && ss.data()?.status === 'revoked') {
+          await unregisterDevicePushToken(user.uid);
+          await clearLocalSessionId();
+          await signOut(auth);
+          Alert.alert('Session Logged Out', 'This device was logged out from your Security settings.');
+        }
+      });
+    });
+
     const uUser = onSnapshot(doc(db, 'users', user.uid), (s) => {
       if (!s.exists()) return;
       const d = s.data();
@@ -170,7 +193,7 @@ function AppContent() {
       },
       () => {}
     );
-    return () => { uUser(); uCalls(); };
+    return () => { uUser(); uCalls(); unsubSess(); };
   }, [user]);
 
   const handleAuth = async () => {
@@ -257,6 +280,7 @@ function AppContent() {
       <PushPermissionModal visible={pushPromptOpen} uid={user.uid} onClose={() => setPushPromptOpen(false)} />
       {incomingCall && <DmCallOverlayModal visible={!!incomingCall} initialCall={incomingCall} myUid={user.uid} onClose={() => setIncomingCall(null)} />}
       <AccountDeletionModal visible={deletingOpen} uid={user.uid} onClose={() => { if (!auth.currentUser) setDeletingOpen(false); }} />
+      <TwoFactorChallengeModal visible={twoFaRequired} onVerified={() => setTwoFaRequired(false)} />
     </>
   );
 }
