@@ -8,6 +8,7 @@ import {
   EmailAuthProvider, reauthenticateWithCredential, updatePassword,
   sendPasswordResetEmail, signOut,
 } from 'firebase/auth';
+import { SecuritySessionsModal } from './SecuritySessionsModal';
 import {
   doc, updateDoc, addDoc, collection, query, where, getDocs, serverTimestamp,
 } from 'firebase/firestore';
