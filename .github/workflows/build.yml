@@ -31,6 +31,13 @@ jobs:
       - name: Expo Prebuild Android
         run: npx expo prebuild --platform android --non-interactive
 
+      - name: Add LiveKit ProGuard Rules
+        run: |
+          echo "-dontwarn livekit.org.jni_zero.**" >> android/app/proguard-rules.pro
+          echo "-keep class livekit.org.jni_zero.** { *; }" >> android/app/proguard-rules.pro
+          echo "-dontwarn org.webrtc.**" >> android/app/proguard-rules.pro
+          echo "-keep class org.webrtc.** { *; }" >> android/app/proguard-rules.pro
+
       - name: Build Release APK
         working-directory: flevora-app/android
         run: |
