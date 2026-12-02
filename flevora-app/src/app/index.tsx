@@ -16,7 +16,7 @@ import { RepostButton, RepostSheetModal, RepostersModal } from '../constants/Rep
 import { saveRepostThought, toggleRepost } from '../constants/repostSystem';
 import { SaveButton, SaveCollectionSheet } from '../constants/SaveModals';
 import { toggleSavePost } from '../constants/saveSystem';
-import { updatePublishedPost } from '../constants/postCreationSystem';
+import { PhotoTagCoord, getAspectHeightRatio, updatePublishedPost } from '../constants/postCreationSystem';
 import { FlevoraActionSheet, FlevoraConfirmSheet, SheetActionItem } from '../constants/FlevoraActionSheet';
 import { HomeCarousel, RichCaption } from '../constants/HomeFeedExtras';
 import {
@@ -37,10 +37,10 @@ const formatTime = (ts: any) => {
 };
 
 function PostVideo({
-  uri, posterUri, active, isNext, focused, appActive, autoplayAllowed, preferLite,
+  uri, posterUri, mediaHeight, active, isNext, focused, appActive, autoplayAllowed, preferLite,
   tapToPlayLabel, errorLabel, retryLabel, onOpenReel, onDoubleTap,
 }: {
-  uri: string; posterUri: string; active: boolean; isNext: boolean; focused: boolean;
+  uri: string; posterUri: string; mediaHeight: number; active: boolean; isNext: boolean; focused: boolean;
   appActive: boolean; autoplayAllowed: boolean; preferLite: boolean;
   tapToPlayLabel: string; errorLabel: string; retryLabel: string;
   onOpenReel: () => void; onDoubleTap: () => void;
@@ -87,7 +87,7 @@ function PostVideo({
   }, [shouldMountPlayer, active, isNext, muted, autoplayAllowed, manualStarted, player, uri]);
 
   return (
-    <View style={s.mediaWrap}>
+    <View style={[s.mediaWrap, { height: mediaHeight }]}>
       {!!posterUri && <Image source={{ uri: posterUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
       <DoubleTapHeartOverlay
         onDoubleTap={onDoubleTap}
@@ -98,9 +98,9 @@ function PostVideo({
         }}
       >
         {shouldMountPlayer ? (
-          <VideoView player={player} style={s.media} surfaceType="textureView" nativeControls={false} contentFit="cover" />
+          <VideoView player={player} style={[s.media, { height: mediaHeight }]} surfaceType="textureView" nativeControls={false} contentFit="cover" />
         ) : (
-          <View style={s.media} />
+          <View style={[s.media, { height: mediaHeight }]} />
         )}
       </DoubleTapHeartOverlay>
 
@@ -144,6 +144,7 @@ export default function HomeScreen() {
   const [me, setMe] = useState<any>(null);
   const [activeId, setActiveId] = useState('');
   const [limitCount, setLimitCount] = useState(10);
+  const [showTagsFor, setShowTagsFor] = useState<Record<string, boolean>>({});
   const [commentPost, setCommentPost] = useState<any>(null);
   const [sharePost, setSharePost] = useState<any>(null);
   const [repostTarget, setRepostTarget] = useState<any>(null);
@@ -254,6 +255,39 @@ export default function HomeScreen() {
     }] : []),
   ] : [];
 
+  const renderPhotoWithTags = (uri: string, post: any, slideIdx: number, mediaHeight: number) => {
+    const tags: PhotoTagCoord[] = Array.isArray(post.photoTags)
+      ? post.photoTags.filter((t: PhotoTagCoord) => t.slideIdx === slideIdx)
+      : [];
+    const tagsVisible = Boolean(showTagsFor[`${post.id}_${slideIdx}`]);
+
+    return (
+      <View style={{ width: W, height: mediaHeight }}>
+        <DoubleTapHeartOverlay onDoubleTap={() => toggleLike(post, true)}>
+          <Image source={{ uri }} style={[s.media, { height: mediaHeight }]} resizeMode="cover" />
+        </DoubleTapHeartOverlay>
+        {tags.length > 0 && (
+          <TouchableOpacity
+            onPress={() => setShowTagsFor((p) => ({ ...p, [`${post.id}_${slideIdx}`]: !p[`${post.id}_${slideIdx}`] }))}
+            style={s.tagBadge}
+            hitSlop={10}
+          >
+            <Ionicons name="person" size={13} color="#fff" />
+          </TouchableOpacity>
+        )}
+        {tagsVisible && tags.map((tg) => (
+          <TouchableOpacity
+            key={`${tg.uid}_${tg.slideIdx}`}
+            onPress={() => router.push(`/user/${tg.uid}` as any)}
+            style={[s.floatingTag, { left: `${Math.round(tg.x * 100)}%`, top: `${Math.round(tg.y * 100)}%` }]}
+          >
+            <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>@{tg.username}</Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+    );
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
       <FlatList
@@ -274,6 +308,9 @@ export default function HomeScreen() {
             const owner = userMap[item.uid];
             const dp = owner?.photoUrl || owner?.avatar || item.avatar || '';
             const uname = owner?.username || item.username || 'user';
+            const collabs: any[] = Array.isArray(item.collaborators)
+              ? item.collaborators.map((cid: string) => userMap[cid]).filter(Boolean)
+              : [];
             const userStories = Array.isArray(stories) ? stories.filter((st) => st.uid === item.uid) : [];
             const hasStory = userStories.length > 0;
             const likesArr = Array.isArray(item.likes) ? item.likes : [];
@@ -286,6 +323,7 @@ export default function HomeScreen() {
             const mediaArr: string[] = Array.isArray(item.media) && item.media.length > 0 ? item.media : [item.mediaUrl].filter(Boolean);
             const likesText = typeof formatLikesLabel === 'function' ? formatLikesLabel(likesArr.length) : `${likesArr.length} likes`;
             const posterUri = getVideoPosterUrl(item, policy.lowerQualityPreviews);
+            const mediaHeight = W * Math.min(1.4, getAspectHeightRatio(item.aspectRatio));
 
             return (
               <View style={[s.card, { borderBottomColor: c.border }]}>
@@ -300,15 +338,22 @@ export default function HomeScreen() {
                 )}
 
                 <View style={s.rowHead}>
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
                     <TouchableOpacity onPress={() => (hasStory ? setStoryList(userStories) : router.push(`/user/${item.uid}` as any))} onLongPress={() => setAccountMenu({ targetUid: item.uid, stories: userStories })} style={[s.avRing, { borderColor: hasStory ? NEON.pink : 'transparent' }]}>
                       {dp ? <Image source={{ uri: dp }} style={s.av} /> : <View style={[s.av, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}><Ionicons name="person" size={18} color={BRAND_TEXT} /></View>}
                     </TouchableOpacity>
-                    <View>
-                      <TouchableOpacity onPress={() => router.push(`/user/${item.uid}` as any)} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
-                        <Text style={{ color: c.text, fontWeight: '700', fontSize: 14 }}>@{uname}</Text>
-                        {owner?.verified && <Ionicons name="checkmark-circle" size={14} color="#3B82F6" />}
-                      </TouchableOpacity>
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
+                        <TouchableOpacity onPress={() => router.push(`/user/${item.uid}` as any)} style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                          <Text style={{ color: c.text, fontWeight: '700', fontSize: 14 }}>@{uname}</Text>
+                          {owner?.verified && <Ionicons name="checkmark-circle" size={14} color="#3B82F6" />}
+                        </TouchableOpacity>
+                        {collabs.map((co) => (
+                          <TouchableOpacity key={co.id} onPress={() => router.push(`/user/${co.id}` as any)}>
+                            <Text style={{ color: c.text, fontWeight: '700', fontSize: 14 }}>& @{co.username}</Text>
+                          </TouchableOpacity>
+                        ))}
+                      </View>
                       {!!item.location && <Text style={{ color: c.muted, fontSize: 11 }}>{item.location}</Text>}
                     </View>
                   </View>
@@ -324,6 +369,7 @@ export default function HomeScreen() {
                           key={idx}
                           uri={uri}
                           posterUri={posterUri}
+                          mediaHeight={mediaHeight}
                           active={item.id === activeId}
                           isNext={item.id === nextVideoPostId && idx === 0}
                           focused={focused}
@@ -337,9 +383,7 @@ export default function HomeScreen() {
                           onDoubleTap={() => toggleLike(item, true)}
                         />
                       ) : (
-                        <DoubleTapHeartOverlay key={idx} onDoubleTap={() => toggleLike(item, true)}>
-                          <Image source={{ uri }} style={s.media} resizeMode="cover" />
-                        </DoubleTapHeartOverlay>
+                        <View key={idx}>{renderPhotoWithTags(uri, item, idx, mediaHeight)}</View>
                       )
                     )}
                   />
@@ -347,6 +391,7 @@ export default function HomeScreen() {
                   <PostVideo
                     uri={item.mediaUrl}
                     posterUri={posterUri}
+                    mediaHeight={mediaHeight}
                     active={item.id === activeId}
                     isNext={item.id === nextVideoPostId}
                     focused={focused}
@@ -360,9 +405,7 @@ export default function HomeScreen() {
                     onDoubleTap={() => toggleLike(item, true)}
                   />
                 ) : (
-                  <DoubleTapHeartOverlay onDoubleTap={() => toggleLike(item, true)}>
-                    <Image source={{ uri: item.mediaUrl }} style={s.media} resizeMode="cover" />
-                  </DoubleTapHeartOverlay>
+                  renderPhotoWithTags(item.mediaUrl, item, 0, mediaHeight)
                 )}
 
                 <View style={s.actions}>
@@ -458,6 +501,8 @@ const s = StyleSheet.create({
   mediaWrap: { width: W, height: W * 1.15, backgroundColor: '#000', justifyContent: 'center', alignItems: 'center' },
   media: { width: W, height: W * 1.15, backgroundColor: '#000' },
   volBtn: { position: 'absolute', right: 12, bottom: 12, width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', alignItems: 'center', zIndex: 20, elevation: 20 },
+  tagBadge: { position: 'absolute', left: 12, bottom: 12, width: 28, height: 28, borderRadius: 14, backgroundColor: 'rgba(0,0,0,0.65)', justifyContent: 'center', alignItems: 'center', zIndex: 20 },
+  floatingTag: { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.78)', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 10, transform: [{ translateX: -24 }, { translateY: -12 }], zIndex: 22 },
   dataSaverPill: { position: 'absolute', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(0,0,0,0.72)', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, zIndex: 18 },
   loaderCenter: { position: 'absolute', zIndex: 18 },
   errOverlay: { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.78)', padding: 14, borderRadius: 12, alignItems: 'center', gap: 8, zIndex: 22 },
