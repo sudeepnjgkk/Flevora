@@ -9,7 +9,7 @@ import { useLang } from './i18n';
 import { detectStoriesCapabilities, storyT } from './storiesCapabilities';
 import {
   AudiusTrack, FLEVORA_STICKERS, FlevoraSticker, GiphyItem, UserMediaPrefs,
-  fetchAudiusTracks, fetchGiphyItems, getMediaPrefs, recordRecentSticker,
+  fetchAudiusTracks, fetchFlevoraOriginalAudios, fetchGiphyItems, getMediaPrefs, recordRecentSticker,
   recordRecentTrack, recordSearchHistory, toggleFavSticker, toggleFavTrack,
 } from './mediaProviders';
 
@@ -34,9 +34,10 @@ export function DmMediaPickerModal({
   const [stickerMode, setStickerMode] = useState<'flevora' | 'giphy'>('flevora');
 
   const [tracks, setTracks] = useState<AudiusTrack[]>([]);
+  const [origTracks, setOrigTracks] = useState<AudiusTrack[]>([]);
   const [musicBusy, setMusicBusy] = useState(false);
   const [musicMsg, setMusicMsg] = useState('');
-  const [musicFilter, setMusicFilter] = useState<'trending' | 'recent' | 'favorites'>('trending');
+  const [musicFilter, setMusicFilter] = useState<'trending' | 'original' | 'recent' | 'favorites'>('trending');
   const [previewTrack, setPreviewTrack] = useState<AudiusTrack | null>(null);
 
   const player = useAudioPlayer(previewTrack?.streamUrl || '');
@@ -90,6 +91,15 @@ export function DmMediaPickerModal({
     const t = setTimeout(async () => {
       setMusicBusy(true);
       setMusicMsg('');
+      if (musicFilter === 'original') {
+        const list = await fetchFlevoraOriginalAudios(query);
+        if (!ctrl.signal.aborted) {
+          setOrigTracks(list);
+          if (!list.length) setMusicMsg('No creator original audios found.');
+          setMusicBusy(false);
+        }
+        return;
+      }
       const res = await fetchAudiusTracks(query, ctrl.signal);
       if (!ctrl.signal.aborted) {
         setTracks(res.tracks);
@@ -100,7 +110,7 @@ export function DmMediaPickerModal({
       }
     }, 350);
     return () => { clearTimeout(t); ctrl.abort(); };
-  }, [visible, tab, query]);
+  }, [visible, tab, query, musicFilter]);
 
   const closeSafe = () => {
     try { player.pause(); } catch {}
@@ -115,7 +125,11 @@ export function DmMediaPickerModal({
   const recentStickers = (prefs?.recentStickers || []).map((id) => FLEVORA_STICKERS.find((x) => x.id === id)).filter(Boolean) as FlevoraSticker[];
   const favStickerIds = prefs?.favStickers || [];
   const favTrackIds = new Set((prefs?.favTracks || []).map((t) => t.id));
-  const displayTracks = musicFilter === 'recent' ? (prefs?.recentTracks || []) : musicFilter === 'favorites' ? (prefs?.favTracks || []) : tracks;
+  const displayTracks =
+    musicFilter === 'original' ? origTracks
+    : musicFilter === 'recent' ? (prefs?.recentTracks || [])
+    : musicFilter === 'favorites' ? (prefs?.favTracks || [])
+    : tracks;
   const activeHistory = prefs?.searchHistory?.[tab] || [];
 
   return (
@@ -137,7 +151,7 @@ export function DmMediaPickerModal({
 
           <TextInput
             value={query}
-            onChangeText={(v) => { setQuery(v); if (tab === 'music' && v.trim()) setMusicFilter('trending'); }}
+            onChangeText={(v) => { setQuery(v); if (tab === 'music' && v.trim() && musicFilter !== 'original') setMusicFilter('trending'); }}
             placeholder={tab === 'gifs' ? L.searchGifs : tab === 'stickers' ? L.searchStickers : L.searchMusic}
             placeholderTextColor={c.muted}
             style={[s.inp, { backgroundColor: c.input, color: c.text }]}
@@ -231,18 +245,18 @@ export function DmMediaPickerModal({
 
           {tab === 'music' && (
             <View style={{ flex: 1, marginTop: 10 }}>
-              <View style={{ flexDirection: 'row', gap: 8, marginBottom: 8 }}>
-                {(['trending', 'recent', 'favorites'] as const).map((f) => (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, marginBottom: 8 }} style={{ maxHeight: 32 }}>
+                {(['trending', 'original', 'recent', 'favorites'] as const).map((f) => (
                   <TouchableOpacity key={f} onPress={() => setMusicFilter(f)} style={[s.subTab, { backgroundColor: musicFilter === f ? BRAND : c.input }]}>
                     <Text style={{ color: musicFilter === f ? BRAND_TEXT : c.text, fontSize: 11, fontWeight: '800' }}>
-                      {f === 'trending' ? L.trending : f === 'recent' ? L.recent : L.favorites}
+                      {f === 'trending' ? L.trending : f === 'original' ? 'Original Audio' : f === 'recent' ? L.recent : L.favorites}
                     </Text>
                   </TouchableOpacity>
                 ))}
-              </View>
-              {musicBusy && musicFilter === 'trending' ? (
+              </ScrollView>
+              {musicBusy && (musicFilter === 'trending' || musicFilter === 'original') ? (
                 <ActivityIndicator color={BRAND} style={{ marginVertical: 28 }} />
-              ) : musicMsg && musicFilter === 'trending' ? (
+              ) : musicMsg && (musicFilter === 'trending' || musicFilter === 'original') ? (
                 <Text style={{ color: c.muted, textAlign: 'center', marginVertical: 24, fontSize: 13 }}>{musicMsg}</Text>
               ) : (
                 <ScrollView showsVerticalScrollIndicator={false}>
@@ -267,7 +281,9 @@ export function DmMediaPickerModal({
                           )}
                           <View style={{ flex: 1 }}>
                             <Text style={{ color: c.text, fontWeight: '800', fontSize: 13 }} numberOfLines={1}>{tr.title}</Text>
-                            <Text style={{ color: c.muted, fontSize: 11 }} numberOfLines={1}>{tr.artist} • Audius</Text>
+                            <Text style={{ color: c.muted, fontSize: 11 }} numberOfLines={1}>
+                              {tr.artist} • {tr.provider === 'flevora_original' ? 'Flevora Original' : 'Audius'}
+                            </Text>
                           </View>
                           <Ionicons name={isPrev ? 'pause-circle' : 'play-circle-outline'} size={24} color={BRAND} />
                         </TouchableOpacity>
@@ -289,7 +305,9 @@ export function DmMediaPickerModal({
                   })}
                 </ScrollView>
               )}
-              <Text style={{ color: c.muted, fontSize: 10, fontWeight: '700', textAlign: 'right', marginTop: 4 }}>Free Open Catalog via Audius</Text>
+              <Text style={{ color: c.muted, fontSize: 10, fontWeight: '700', textAlign: 'right', marginTop: 4 }}>
+                {musicFilter === 'original' ? 'Creator Original Audios' : 'Free Open Catalog via Audius'}
+              </Text>
             </View>
           )}
         </View>
