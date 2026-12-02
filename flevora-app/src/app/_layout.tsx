@@ -9,8 +9,7 @@ import * as Google from 'expo-auth-session/providers/google';
 import * as Notifications from 'expo-notifications';
 import { View, Image, StyleSheet, ActivityIndicator, Alert, AppState } from 'react-native';
 import {
-  onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword,
-  sendPasswordResetEmail, sendEmailVerification, signOut, GoogleAuthProvider, signInWithCredential, deleteUser, User,
+  onAuthStateChanged, signOut, GoogleAuthProvider, signInWithCredential, User,
 } from 'firebase/auth';
 import { doc, setDoc, getDoc, getDocs, query, where, updateDoc, onSnapshot, addDoc, collection, serverTimestamp, limit } from 'firebase/firestore';
 import { auth, db } from '../config';
@@ -25,23 +24,15 @@ import { PushPermissionModal } from '../constants/PushPermissionModal';
 import { ErrorBoundary } from '../constants/ErrorBoundary';
 import { AuthScreen } from '../constants/AuthScreen';
 import { DmCallOverlayModal } from '../constants/DmCallOverlayModal';
-import { AccountDeletionModal } from '../constants/AccountDeletionModal';
-import { clearLocalSessionId, getOrCreateSessionId, registerCurrentSession } from '../constants/securitySessionsSystem';
-import { TwoFactorChallengeModal } from '../constants/SecuritySessionsModal';
+import {
+  SavedAccountEntry, SwitchIntent, getPendingSwitchIntent, loadSavedAccounts,
+  setPendingSwitchIntent, upsertSavedAccount,
+} from '../constants/accountSwitcherSystem';
 
 configureForegroundNotifications();
 WebBrowser.maybeCompleteAuthSession();
 const GOOGLE_WEB_CLIENT_ID = '506028452820-ogmgf2cshvpsd1b0639aa9m95d81t3u8.apps.googleusercontent.com';
 const GOOGLE_ANDROID_CLIENT_ID = '506028452820-aklgfkfhk631nhctjg1crorgl8a31qkf.apps.googleusercontent.com';
-
-const getFriendlyError = (code: string) => {
-  if (code.includes('invalid-email')) return 'Please enter a valid email address.';
-  if (code.includes('user-not-found') || code.includes('invalid-credential')) return 'Invalid email or password.';
-  if (code.includes('wrong-password')) return 'Incorrect password. Try again.';
-  if (code.includes('email-already-in-use')) return 'This email is already registered.';
-  if (code.includes('weak-password')) return 'Password must be at least 6 characters.';
-  return 'Something went wrong. Please try again.';
-};
 
 function AppContent() {
   const router = useRouter();
@@ -49,17 +40,12 @@ function AppContent() {
   const [user, setUser] = useState<User | null>(null);
   const [avatar, setAvatar] = useState('');
   const [loading, setLoading] = useState(true);
-  const [authLoading, setAuthLoading] = useState(false);
-  const [isLogin, setIsLogin] = useState(true);
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [username, setUsername] = useState('');
   const [pushPromptOpen, setPushPromptOpen] = useState(false);
   const [incomingCall, setIncomingCall] = useState<any>(null);
-  const [deletingOpen, setDeletingOpen] = useState(false);
-  const [twoFaRequired, setTwoFaRequired] = useState(false);
+  const [savedAccounts, setSavedAccounts] = useState<SavedAccountEntry[]>([]);
+  const [switchIntent, setSwitchIntent] = useState<SwitchIntent | null>(null);
   const prevUidRef = useRef<string>('');
-  const pendingRouteRef = useRef<string | null>(null);
+  const pendingRouteRef = useRef<{ route: string; targetUid?: string } | null>(null);
 
   const [request, response, promptAsync] = Google.useIdTokenAuthRequest({
     androidClientId: GOOGLE_ANDROID_CLIENT_ID,
@@ -98,23 +84,20 @@ function AppContent() {
       setUser(u);
       setLoading(false);
       if (u) {
+        setPendingSwitchIntent(null);
+        setSwitchIntent(null);
         updateDoc(doc(db, 'users', u.uid), { isOnline: true, lastSeen: serverTimestamp() }).catch(() => {});
         syncDevicePushToken(u.uid, false);
         shouldShowPushRationale().then((show) => { if (show) setPushPromptOpen(true); }).catch(() => {});
-        registerCurrentSession().then((res) => {
-          if (res?.twoFactorRequired) setTwoFaRequired(true);
-        });
       } else {
-        setTwoFaRequired(false);
+        setSwitchIntent(getPendingSwitchIntent());
+        loadSavedAccounts().then(setSavedAccounts);
       }
     });
     const sub = AppState.addEventListener('change', (state) => {
       if (auth.currentUser) {
         updateDoc(doc(db, 'users', auth.currentUser.uid), { isOnline: state === 'active', lastSeen: serverTimestamp() }).catch(() => {});
-        if (state === 'active') {
-          syncDevicePushToken(auth.currentUser.uid, false);
-          registerCurrentSession().then((res) => { if (res?.twoFactorRequired) setTwoFaRequired(true); });
-        }
+        if (state === 'active') syncDevicePushToken(auth.currentUser.uid, false);
       }
     });
     const tokSub = Notifications.addPushTokenListener(() => {
@@ -125,47 +108,54 @@ function AppContent() {
 
   useEffect(() => {
     Notifications.getLastNotificationResponseAsync().then((res) => {
-      const route = resolvePushDestination(res?.notification?.request?.content?.data as any);
-      if (route) pendingRouteRef.current = route;
+      const data = res?.notification?.request?.content?.data as any;
+      const route = resolvePushDestination(data);
+      if (route) pendingRouteRef.current = { route, targetUid: data?.recipientUid || data?.toUid };
     }).catch(() => {});
     const sub = Notifications.addNotificationResponseReceivedListener((res) => {
-      const route = resolvePushDestination(res?.notification?.request?.content?.data as any);
+      const data = res?.notification?.request?.content?.data as any;
+      const route = resolvePushDestination(data);
       if (!route) return;
+      const targetUid = data?.recipientUid || data?.toUid;
+      if (targetUid && auth.currentUser?.uid && targetUid !== auth.currentUser.uid) {
+        Alert.alert('Different Account', 'This notification belongs to another account. Switch accounts to view it.');
+        return;
+      }
       if (auth.currentUser) router.push(route as any);
-      else pendingRouteRef.current = route;
+      else pendingRouteRef.current = { route, targetUid };
     });
     return () => sub.remove();
   }, []);
 
   useEffect(() => {
     if (!loading && user && pendingRouteRef.current) {
-      const route = pendingRouteRef.current;
+      const pending = pendingRouteRef.current;
       pendingRouteRef.current = null;
-      setTimeout(() => router.push(route as any), 250);
+      if (pending.targetUid && pending.targetUid !== user.uid) {
+        Alert.alert('Different Account', 'This notification belongs to another account. Switch accounts to view it.');
+        return;
+      }
+      setTimeout(() => router.push(pending.route as any), 250);
     }
   }, [loading, user]);
 
   useEffect(() => {
-    if (!user) { setAvatar(''); setIncomingCall(null); setDeletingOpen(false); return; }
-    let unsubSess = () => {};
-    getOrCreateSessionId().then((sid) => {
-      unsubSess = onSnapshot(doc(db, 'users', user.uid, 'security_sessions', sid), async (ss) => {
-        if (ss.exists() && ss.data()?.status === 'revoked') {
-          await unregisterDevicePushToken(user.uid);
-          await clearLocalSessionId();
-          await signOut(auth);
-          Alert.alert('Session Logged Out', 'This device was logged out from your Security settings.');
-        }
-      });
-    });
-
+    if (!user) { setAvatar(''); setIncomingCall(null); return; }
     const uUser = onSnapshot(doc(db, 'users', user.uid), (s) => {
       if (!s.exists()) return;
       const d = s.data();
       setAvatar(d.avatar || '');
-      if (d.status === 'deleting') {
-        setDeletingOpen(true);
-      } else if (d.status === 'suspended') {
+      const isGoogle = user.providerData?.some((p) => p.providerId === 'google.com');
+      upsertSavedAccount({
+        uid: user.uid,
+        username: d.username || user.email?.split('@')[0] || 'user',
+        fullName: d.fullName || user.displayName || '',
+        avatar: d.avatar || d.photoUrl || user.photoURL || '',
+        email: d.email || user.email || '',
+        provider: isGoogle ? 'google' : 'password',
+        lastUsedAt: Date.now(),
+      }).then(setSavedAccounts);
+      if (d.status === 'suspended') {
         Alert.alert('Account Suspended', 'Your account is suspended. Submit an appeal?', [
           { text: 'Log Out', style: 'cancel', onPress: () => signOut(auth) },
           {
@@ -193,58 +183,21 @@ function AppContent() {
       },
       () => {}
     );
-    return () => { uUser(); uCalls(); unsubSess(); };
+    return () => { uUser(); uCalls(); };
   }, [user]);
-
-  const handleAuth = async () => {
-    if (!email.trim() || !password || (!isLogin && !username.trim())) return Alert.alert('Missing Info', 'Please fill in all fields.');
-    setAuthLoading(true);
-    try {
-      if (isLogin) {
-        await signInWithEmailAndPassword(auth, email.trim(), password);
-      } else {
-        const uname = username.trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
-        if (uname.length < 3) return Alert.alert('Invalid Username', 'Use at least 3 letters/numbers.');
-        const res = await createUserWithEmailAndPassword(auth, email.trim(), password);
-        const existing = await getDocs(query(collection(db, 'users'), where('username', '==', uname)));
-        if (!existing.empty) {
-          await deleteUser(res.user);
-          return Alert.alert('Username Taken', `@${uname} is already in use. Choose another.`);
-        }
-        await setDoc(doc(db, 'users', res.user.uid), {
-          uid: res.user.uid, email: email.trim().toLowerCase(), username: uname,
-          fullName: username.trim(), bio: '', website: '', avatar: '', role: 'user',
-          status: 'active', verified: false, isPrivate: false, isOnline: true, lastSeen: serverTimestamp(),
-          followers: [], following: [], savedPosts: [], blockedUsers: [], createdAt: serverTimestamp(),
-        });
-        sendEmailVerification(res.user).catch(() => {});
-        Alert.alert('Verify Email', 'Account created! A verification link has been sent to your email.');
-      }
-    } catch (e: any) {
-      Alert.alert('Auth Error', getFriendlyError(e.code || ''));
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
-  const handleForgot = async () => {
-    if (!email.trim()) return Alert.alert('Reset Password', 'Enter your email first.');
-    try {
-      await sendPasswordResetEmail(auth, email.trim());
-      Alert.alert('Email Sent', 'Check your inbox for the password reset link.');
-    } catch (e: any) {
-      Alert.alert('Error', getFriendlyError(e.code || ''));
-    }
-  };
 
   if (loading) return <View style={[styles.center, { backgroundColor: c.background }]}><ActivityIndicator size="large" color={BRAND} /></View>;
   if (!user) {
     return (
       <AuthScreen
-        isLogin={isLogin} setIsLogin={setIsLogin} username={username} setUsername={setUsername}
-        email={email} setEmail={setEmail} password={password} setPassword={setPassword}
-        authLoading={authLoading} googleReady={!!request}
-        onAuth={handleAuth} onGoogle={() => promptAsync()} onForgot={handleForgot}
+        onGoogle={() => promptAsync()}
+        googleDisabled={!request}
+        initialEmail={switchIntent?.targetEmail || ''}
+        switchingToUsername={switchIntent?.targetUsername || ''}
+        savedAccounts={savedAccounts}
+        onSelectSavedAccount={(acc) => setSwitchIntent({
+          mode: 'switch', targetUid: acc.uid, targetEmail: acc.email, targetUsername: acc.username, provider: acc.provider,
+        })}
       />
     );
   }
@@ -252,6 +205,7 @@ function AppContent() {
   return (
     <>
       <Tabs
+        key={user.uid}
         backBehavior="history"
         screenOptions={{
           headerShown: false, tabBarShowLabel: false, tabBarActiveTintColor: c.text, tabBarInactiveTintColor: c.muted,
@@ -279,8 +233,6 @@ function AppContent() {
       </Tabs>
       <PushPermissionModal visible={pushPromptOpen} uid={user.uid} onClose={() => setPushPromptOpen(false)} />
       {incomingCall && <DmCallOverlayModal visible={!!incomingCall} initialCall={incomingCall} myUid={user.uid} onClose={() => setIncomingCall(null)} />}
-      <AccountDeletionModal visible={deletingOpen} uid={user.uid} onClose={() => { if (!auth.currentUser) setDeletingOpen(false); }} />
-      <TwoFactorChallengeModal visible={twoFaRequired} onVerified={() => setTwoFaRequired(false)} />
     </>
   );
 }
