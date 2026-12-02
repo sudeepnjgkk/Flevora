@@ -1,14 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal, View, Text, TouchableOpacity, Image, TextInput, ScrollView,
-  ActivityIndicator, StyleSheet, Alert, PanResponder,
+  ActivityIndicator, StyleSheet, Alert, PanResponder, Animated,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { addDoc, collection, onSnapshot, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../config';
-import { useTheme, BRAND, BRAND_TEXT } from './theme';
+import { BRAND, BRAND_TEXT } from './theme';
 import { useLang } from './i18n';
 import {
   DEFAULT_STORIES_CAPABILITIES, detectStoriesCapabilities, deleteStoryDraft,
@@ -16,6 +16,8 @@ import {
   uploadStoryMediaToCloudinary, validateStoryAsset,
 } from './storiesCapabilities';
 import { StickerPickerModal, StoryStickerItem } from './StoryStickers';
+import { SharedPostRef, SharedPostStoryCard } from './SharedPostStoryCard';
+import { getThumbUrl } from './searchHelpers';
 
 const FILTERS = [
   { name: 'Normal', tint: 'transparent' },
@@ -28,17 +30,18 @@ const FILTERS = [
 const BG_COLORS = ['#111827', '#1E3A8A', '#7C3AED', '#BE185D', '#065F46', '#B45309'];
 const PALETTE = ['#FFFFFF', '#D9FF36', '#EF4444', '#3B82F6', '#EC4899', '#10B981', '#000000'];
 
-export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddYoursPrompt }: any) {
+export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddYoursPrompt, initialSharedPost }: any) {
   const { lang } = useLang();
   const L = storyT(lang);
   const myUid = uid || auth.currentUser?.uid || '';
 
-  const [mode, setMode] = useState<'pick' | 'media' | 'text'>('pick');
+  const [mode, setMode] = useState<'pick' | 'media' | 'text' | 'shared'>('pick');
   const [items, setItems] = useState<{ uri: string; type: 'image' | 'video' }[]>([]);
   const [activeMediaIdx, setActiveMediaIdx] = useState(0);
   const [fitMode, setFitMode] = useState<'cover' | 'contain'>('cover');
   const [fxIdx, setFxIdx] = useState(0);
   const [videoMuted, setVideoMuted] = useState(false);
+  const [sharedRef, setSharedRef] = useState<SharedPostRef | null>(null);
 
   const [bgIdx, setBgIdx] = useState(0);
   const [textStoryVal, setTextStoryVal] = useState('');
@@ -67,6 +70,24 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
   const [lastAudience, setLastAudience] = useState<'Everyone' | 'Close Friends'>('Everyone');
   const [uploadError, setUploadError] = useState('');
 
+  const cardPan = useRef(new Animated.ValueXY({ x: 0, y: 0 })).current;
+  const cardOffset = useRef({ x: 0, y: 0 });
+  const cardResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => !drawRef.current.drawMode,
+      onPanResponderMove: (_, g) => {
+        cardPan.setValue({ x: cardOffset.current.x + g.dx, y: cardOffset.current.y + g.dy });
+      },
+      onPanResponderRelease: (_, g) => {
+        cardOffset.current = {
+          x: Math.max(-90, Math.min(90, cardOffset.current.x + g.dx)),
+          y: Math.max(-160, Math.min(160, cardOffset.current.y + g.dy)),
+        };
+        cardPan.setValue(cardOffset.current);
+      },
+    })
+  ).current;
+
   const curItem = items[activeMediaIdx] || items[0];
   const previewPlayer = useVideoPlayer(curItem?.type === 'video' ? curItem.uri : '', (p) => {
     p.loop = true;
@@ -85,8 +106,24 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
     if (initialAddYoursPrompt) {
       setStickers([{ id: `st_${Date.now()}`, type: 'addYours', x: 40, y: 180, data: { prompt: initialAddYoursPrompt, participants: [myUid] } }]);
     }
+    if (initialSharedPost?.id) {
+      cardOffset.current = { x: 0, y: 0 };
+      cardPan.setValue({ x: 0, y: 0 });
+      setSharedRef({
+        id: initialSharedPost.id,
+        uid: initialSharedPost.uid || '',
+        username: initialSharedPost.username || 'user',
+        userAvatar: initialSharedPost.userAvatar || initialSharedPost.avatar || '',
+        mediaType: initialSharedPost.mediaType || 'image',
+        isReel: initialSharedPost.mediaType === 'video',
+        thumbUrl: getThumbUrl(initialSharedPost),
+        caption: String(initialSharedPost.caption || '').slice(0, 140),
+        slideCount: Array.isArray(initialSharedPost.media) && initialSharedPost.media.length > 0 ? initialSharedPost.media.length : 1,
+      });
+      setMode('shared');
+    }
     return onSnapshot(collection(db, 'users'), (sn) => setAllUsers(sn.docs.map((d) => ({ id: d.id, ...d.data() }))), () => {});
-  }, [visible, myUid, initialAddYoursPrompt]);
+  }, [visible, myUid, initialAddYoursPrompt, initialSharedPost?.id]);
 
   const drawRef = useRef({ drawMode, drawTool, drawColor });
   drawRef.current = { drawMode, drawTool, drawColor };
@@ -97,10 +134,7 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
       onPanResponderGrant: (e) => {
         const { locationX, locationY } = e.nativeEvent;
         const { drawTool: t, drawColor: col } = drawRef.current;
-        if (t === 'eraser') {
-          setStrokes((prev) => prev.slice(0, -1));
-          return;
-        }
+        if (t === 'eraser') { setStrokes((prev) => prev.slice(0, -1)); return; }
         setUndoneStrokes([]);
         setStrokes((prev) => [...prev, { color: col, size: t === 'highlighter' ? 16 : 6, opacity: t === 'highlighter' ? 0.45 : 1, pts: [{ x: locationX, y: locationY }] }]);
       },
@@ -120,11 +154,11 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
   ).current;
 
   const resetAll = () => {
-    setMode('pick'); setItems([]); setTextItems([]); setStickers([]); setStrokes([]);
+    setMode('pick'); setItems([]); setTextItems([]); setStickers([]); setStrokes([]); setSharedRef(null);
     setTextStoryVal(''); setDraftTxt(''); setAskTxt(false); setDrawMode(false); setUploadError(''); setPct(0);
+    cardOffset.current = { x: 0, y: 0 }; cardPan.setValue({ x: 0, y: 0 });
   };
-
-  const handlePick = async (cam: boolean, multi = false) => {
+    const handlePick = async (cam: boolean, multi = false) => {
     try {
       if (cam) {
         const perm = await ImagePicker.requestCameraPermissionsAsync();
@@ -155,8 +189,10 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
       Alert.alert('Error', 'Could not open media picker.');
     }
   };
-    const handleCloseConfirm = () => {
+
+  const handleCloseConfirm = () => {
     if (mode === 'pick') { resetAll(); onClose(); return; }
+    if (mode === 'shared') { resetAll(); onClose(); return; }
     Alert.alert(L.discardTitle, L.discardMsg, [
       { text: L.cancel, style: 'cancel' },
       {
@@ -182,6 +218,24 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
       const cfOnly = audience === 'Close Friends';
       const allowedUids = cfOnly ? (Array.isArray(u.closeFriends) ? u.closeFriends : []) : [];
       const mentionIds = stickers.filter((st) => st.type === 'mention').map((st) => st.data.uid);
+
+      if (mode === 'shared' && sharedRef) {
+        await addDoc(collection(db, 'stories'), {
+          uid: myUid, username: u.username || 'user', userPhoto: u.photoUrl || u.avatar || '',
+          mediaUrl: sharedRef.thumbUrl || '', mediaType: 'shared_post',
+          bgColor: BG_COLORS[bgIdx],
+          sharedPost: sharedRef,
+          sharedPos: cardOffset.current,
+          textOverlay: textItems[0]?.text || '',
+          textItems, stickers,
+          audience, closeFriendsOnly: cfOnly, allowedUids,
+          mentions: mentionIds, viewers: [], viewerNames: [], likes: [], comments: [], reactions: [],
+          expiresAt: Date.now() + STORY_TTL_MS, createdAtMs: Date.now(), createdAt: serverTimestamp(),
+        });
+        resetAll(); setBusy(false); onClose();
+        Alert.alert('Published', 'Shared to your story!');
+        return;
+      }
 
       const uploadList = mode === 'text' ? [{ uri: '', type: 'text' as const }] : items;
       for (let i = 0; i < uploadList.length; i++) {
@@ -266,14 +320,19 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
             )}
           </View>
         ) : (
-          <View style={{ flex: 1, backgroundColor: mode === 'text' ? BG_COLORS[bgIdx] : '#000', justifyContent: 'center', alignItems: 'center' }} {...panResponder.panHandlers}>
+          <View style={{ flex: 1, backgroundColor: (mode === 'text' || mode === 'shared') ? BG_COLORS[bgIdx] : '#000', justifyContent: 'center', alignItems: 'center' }} {...panResponder.panHandlers}>
             {mode === 'media' && curItem?.type === 'video' && (
               <VideoView player={previewPlayer} style={StyleSheet.absoluteFill} contentFit={fitMode} nativeControls={false} surfaceType="textureView" />
             )}
             {mode === 'media' && curItem?.type === 'image' && (
               <Image source={{ uri: curItem.uri }} style={StyleSheet.absoluteFill} resizeMode={fitMode} />
             )}
-            <View style={[StyleSheet.absoluteFill, { backgroundColor: FILTERS[fxIdx].tint }]} pointerEvents="none" />
+            {mode === 'shared' && sharedRef && (
+              <Animated.View {...cardResponder.panHandlers} style={{ transform: cardPan.getTranslateTransform(), zIndex: 10 }}>
+                <SharedPostStoryCard sharedPost={sharedRef} />
+              </Animated.View>
+            )}
+            {mode === 'media' && <View style={[StyleSheet.absoluteFill, { backgroundColor: FILTERS[fxIdx].tint }]} pointerEvents="none" />}
 
             {strokes.map((st, idx) => st.pts.map((pt, j) => (
               <View key={`${idx}_${j}`} pointerEvents="none" style={{ position: 'absolute', left: pt.x - st.size / 2, top: pt.y - st.size / 2, width: st.size, height: st.size, borderRadius: st.size / 2, backgroundColor: st.color, opacity: st.opacity }} />
@@ -340,7 +399,7 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
                 <TouchableOpacity onPress={() => { if (strokes.length) { setUndoneStrokes((u) => [...u, strokes[strokes.length - 1]]); setStrokes((p) => p.slice(0, -1)); } }}><Ionicons name="arrow-undo" size={20} color="#fff" /></TouchableOpacity>
                 <TouchableOpacity onPress={() => { if (undoneStrokes.length) { setStrokes((p) => [...p, undoneStrokes[undoneStrokes.length - 1]]); setUndoneStrokes((u) => u.slice(0, -1)); } }}><Ionicons name="arrow-redo" size={20} color="#fff" /></TouchableOpacity>
               </View>
-            ) : mode === 'text' ? (
+            ) : (mode === 'text' || mode === 'shared') ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 12, marginBottom: 10 }}>
                 {BG_COLORS.map((col, idx) => (
                   <TouchableOpacity key={col} onPress={() => setBgIdx(idx)} style={{ width: 30, height: 30, borderRadius: 15, backgroundColor: col, borderWidth: bgIdx === idx ? 2 : 0, borderColor: BRAND }} />
@@ -397,4 +456,4 @@ const s = StyleSheet.create({
   fChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.15)', borderWidth: 1.5, borderColor: 'transparent' },
   audBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#1F2937', paddingVertical: 12, borderRadius: 22 },
 });
-                    
+                
