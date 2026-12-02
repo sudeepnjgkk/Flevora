@@ -12,7 +12,7 @@ import { useTheme, BRAND, BRAND_TEXT } from '../constants/theme';
 import { useLang } from '../constants/i18n';
 import {
   DEFAULT_POST_CAPABILITIES, deletePostDraft, detectPostCapabilities,
-  loadPostDrafts, MediaSlide, POST_MAX_CAROUSEL, PostDraft, postT,
+  loadPostDrafts, MediaSlide, POST_MAX_CAROUSEL, PhotoTagCoord, PostDraft, postT,
   publishPostToFirestore, savePostDraft, uploadPostMediaToCloudinary, validatePostAsset,
 } from '../constants/postCreationSystem';
 import {
@@ -44,6 +44,7 @@ export default function UploadScreen({ initialMode, onClose }: { initialMode?: s
   const [caption, setCaption] = useState('');
   const [location, setLocation] = useState('');
   const [taggedUids, setTaggedUids] = useState<string[]>([]);
+  const [photoTags, setPhotoTags] = useState<PhotoTagCoord[]>([]);
   const [collabUids, setCollabUids] = useState<string[]>([]);
   const [audience, setAudience] = useState<'everyone' | 'followers' | 'closeFriends'>('everyone');
   const [hideLikes, setHideLikes] = useState(false);
@@ -80,20 +81,20 @@ export default function UploadScreen({ initialMode, onClose }: { initialMode?: s
     if (!uid || (!slides.length && !caption.trim())) return;
     const t = setTimeout(() => {
       savePostDraft(uid, {
-        id: draftId, slides, aspectRatio, caption, location, taggedUids,
+        id: draftId, slides, aspectRatio, caption, location, taggedUids, photoTags,
         collaboratorUids: collabUids, audience, hideLikeCount: hideLikes,
         hideViewCount: hideViews, commentsDisabled: commentsOff, allowReshare, updatedAt: Date.now(),
       }).then(() => loadPostDrafts(uid).then(setDrafts));
     }, 900);
     return () => clearTimeout(t);
-  }, [uid, draftId, slides, aspectRatio, caption, location, taggedUids, collabUids, audience, hideLikes, hideViews, commentsOff, allowReshare]);
+  }, [uid, draftId, slides, aspectRatio, caption, location, taggedUids, photoTags, collabUids, audience, hideLikes, hideViews, commentsOff, allowReshare]);
 
   const appendAssets = (picked: ImagePicker.ImagePickerAsset[]) => {
     const next: MediaSlide[] = [];
     for (const a of picked) {
       const err = validatePostAsset(a);
       if (err) Alert.alert('Skipped Media', err);
-      else next.push({ id: `sl_${Date.now()}_${Math.random()}`, uri: a.uri, type: a.type === 'video' ? 'video' : 'image', filter: 'Original', rotate: 0, flip: false, muted: false, altText: '' });
+      else next.push({ id: `sl_${Date.now()}_${Math.random()}`, uri: a.uri, type: a.type === 'video' ? 'video' : 'image', filter: 'Original', rotate: 0, flip: false, muted: false, altText: '', coverSec: 0 });
     }
     setSlides((prev) => [...prev, ...next].slice(0, POST_MAX_CAROUSEL));
   };
@@ -125,6 +126,7 @@ export default function UploadScreen({ initialMode, onClose }: { initialMode?: s
   const uploadAllSlides = async () => {
     const urls: string[] = [];
     const updatedSlides = [...slides];
+    let coverUrl = '';
     for (let i = 0; i < updatedSlides.length; i++) {
       const sl = updatedSlides[i];
       if (sl.uploadedUrl) {
@@ -136,10 +138,12 @@ export default function UploadScreen({ initialMode, onClose }: { initialMode?: s
         urls.push(u);
       }
     }
-    return { urls, updatedSlides };
+    if (updatedSlides[0]?.coverUri) {
+      coverUrl = await uploadPostMediaToCloudinary(updatedSlides[0].coverUri, 'image');
+    }
+    return { urls, updatedSlides, coverUrl };
   };
-
-  const handlePublish = async () => {
+    const handlePublish = async () => {
     if (status === 'uploading' || status === 'publishing') return;
     if (!slides.length) return Alert.alert('No Media', 'Please select at least 1 photo or video.');
     if (!uid) return Alert.alert('Sign In Required', 'Please sign in to publish.');
@@ -156,7 +160,7 @@ export default function UploadScreen({ initialMode, onClose }: { initialMode?: s
     setStatus('uploading');
     setProgress(0);
     try {
-      const { urls, updatedSlides } = await uploadAllSlides();
+      const { urls, updatedSlides, coverUrl } = await uploadAllSlides();
       setStatus('publishing');
 
       if (publishMode === 'schedule' && scheduleAtMs) {
@@ -188,8 +192,8 @@ export default function UploadScreen({ initialMode, onClose }: { initialMode?: s
         const userSnap = await getDoc(doc(db, 'users', uid));
         const userData = userSnap.exists() ? userSnap.data() : (me || {});
         const postId = await publishPostToFirestore({
-          uid, userData, slides: updatedSlides, uploadedUrls: urls, aspectRatio, caption, location,
-          taggedUids, collaboratorUids: collabUids, audience, hideLikeCount: hideLikes,
+          uid, userData, slides: updatedSlides, uploadedUrls: urls, coverUrl, aspectRatio, caption, location,
+          taggedUids, photoTags, collaboratorUids: collabUids, audience, hideLikeCount: hideLikes,
           hideViewCount: hideViews, commentsDisabled: commentsOff, allowReshare,
           remixOf: remixOfId ? { postId: remixOfId, username: remixOfUser || '' } : null,
           allUsers,
@@ -209,7 +213,7 @@ export default function UploadScreen({ initialMode, onClose }: { initialMode?: s
   };
 
   const resetForm = () => {
-    setSlides([]); setCaption(''); setLocation(''); setTaggedUids([]); setCollabUids([]);
+    setSlides([]); setCaption(''); setLocation(''); setTaggedUids([]); setPhotoTags([]); setCollabUids([]);
     setPublishMode('now'); setScheduleAtMs(null);
     setDraftId(`draft_${Date.now()}`); setStatus('idle'); setPublishedId('');
   };
@@ -288,13 +292,13 @@ export default function UploadScreen({ initialMode, onClose }: { initialMode?: s
           <ScrollView horizontal showsHorizontalScrollIndicator={false}>
             {slides.map((sl, i) => (
               <TouchableOpacity key={sl.id} onPress={() => setEditorOpen(true)} style={{ marginRight: 10 }}>
-                <Image source={{ uri: sl.uri }} style={styles.preview} />
+                <Image source={{ uri: sl.coverUri || sl.uri }} style={styles.preview} />
                 <View style={styles.slideBadge}><Text style={{ color: '#fff', fontSize: 10, fontWeight: '800' }}>{i + 1}</Text></View>
               </TouchableOpacity>
             ))}
           </ScrollView>
           <TouchableOpacity onPress={() => setEditorOpen(true)} style={[styles.rowOpt, { borderColor: c.border }]}>
-            <Ionicons name="color-wand-outline" size={18} color={BRAND} /><Text style={{ color: c.text, fontWeight: '700', flex: 1 }}>{L.editMedia} ({slides.length}/{POST_MAX_CAROUSEL})</Text><Ionicons name="chevron-forward" size={16} color={c.muted} />
+            <Ionicons name="color-wand-outline" size={18} color={BRAND} /><Text style={{ color: c.text, fontWeight: '700', flex: 1 }}>{L.editMedia} ({aspectRatio} • {slides.length}/{POST_MAX_CAROUSEL})</Text><Ionicons name="chevron-forward" size={16} color={c.muted} />
           </TouchableOpacity>
         </View>
       )}
@@ -313,7 +317,7 @@ export default function UploadScreen({ initialMode, onClose }: { initialMode?: s
       <TextInput style={[styles.input, { backgroundColor: c.input, borderColor: c.border, color: c.text }]} placeholder="Add location (optional)" placeholderTextColor={c.muted} value={location} onChangeText={setLocation} />
 
       <TouchableOpacity style={[styles.rowOpt, { borderColor: c.border }]} onPress={() => setTagOpen(true)}>
-        <Ionicons name="person-add-outline" size={18} color={c.text} /><Text style={{ color: c.text, fontWeight: '600', flex: 1 }}>{L.tagPeople} ({taggedUids.length + collabUids.length})</Text><Ionicons name="chevron-forward" size={16} color={c.muted} />
+        <Ionicons name="person-add-outline" size={18} color={c.text} /><Text style={{ color: c.text, fontWeight: '600', flex: 1 }}>{L.tagPeople} ({taggedUids.length + photoTags.length + collabUids.length})</Text><Ionicons name="chevron-forward" size={16} color={c.muted} />
       </TouchableOpacity>
 
       <TouchableOpacity style={[styles.rowOpt, { borderColor: c.border }]} onPress={() => Alert.alert('Music', caps.musicProvider ? 'Ready' : L.musicUnavailable)}>
@@ -362,10 +366,10 @@ export default function UploadScreen({ initialMode, onClose }: { initialMode?: s
         </TouchableOpacity>
       </View>
 
-      <PhotoVideoEditorModal visible={editorOpen} slides={slides} setSlides={setSlides} aspectRatio={aspectRatio} setAspectRatio={setAspectRatio} onClose={() => setEditorOpen(false)} />
-      <TagAndCollabModal visible={tagOpen} users={allUsers} myUid={uid} taggedUids={taggedUids} setTaggedUids={setTaggedUids} collabUids={collabUids} setCollabUids={setCollabUids} onClose={() => setTagOpen(false)} />
+      <PhotoVideoEditorModal visible={editorOpen} slides={slides} setSlides={setSlides} aspectRatio={aspectRatio} setAspectRatio={setAspectRatio} users={allUsers} myUid={uid} photoTags={photoTags} setPhotoTags={setPhotoTags} onClose={() => setEditorOpen(false)} />
+      <TagAndCollabModal visible={tagOpen} users={allUsers} myUid={uid} me={me} taggedUids={taggedUids} setTaggedUids={setTaggedUids} collabUids={collabUids} setCollabUids={setCollabUids} onClose={() => setTagOpen(false)} />
       <AdvancedSettingsModal visible={advOpen} slides={slides} setSlides={setSlides} hideLikes={hideLikes} setHideLikes={setHideLikes} hideViews={hideViews} setHideViews={setHideViews} commentsOff={commentsOff} setCommentsOff={setCommentsOff} allowReshare={allowReshare} setAllowReshare={setAllowReshare} onClose={() => setAdvOpen(false)} />
-      <PostPreviewModal visible={previewOpen} user={me} slides={slides} caption={caption} location={location} audience={audience} collabCount={collabUids.length} onClose={() => setPreviewOpen(false)} onPublish={handlePublish} />
+      <PostPreviewModal visible={previewOpen} user={me} slides={slides} aspectRatio={aspectRatio} caption={caption} location={location} audience={audience} collabCount={collabUids.length} onClose={() => setPreviewOpen(false)} onPublish={handlePublish} />
       <SchedulePickerModal visible={pickerOpen} initialMs={scheduleAtMs} onClear={() => { setScheduleAtMs(null); setPublishMode('now'); }} onClose={() => setPickerOpen(false)} onConfirm={(ms, tz) => { setScheduleAtMs(ms); setScheduleTz(tz); setPublishMode('schedule'); setPickerOpen(false); }} />
       <ScheduledContentModal visible={schedListOpen} onClose={() => setSchedListOpen(false)} />
 
@@ -377,7 +381,7 @@ export default function UploadScreen({ initialMode, onClose }: { initialMode?: s
           </View>
           <FlatList data={drafts} keyExtractor={(d) => d.id} renderItem={({ item }) => (
             <View style={[styles.rowOpt, { borderColor: c.border }]}>
-              <TouchableOpacity style={{ flex: 1 }} onPress={() => { setDraftId(item.id); setSlides(item.slides || []); setAspectRatio(item.aspectRatio || '1:1'); setCaption(item.caption || ''); setLocation(item.location || ''); setTaggedUids(item.taggedUids || []); setCollabUids(item.collaboratorUids || []); setAudience(item.audience || 'everyone'); setDraftsOpen(false); }}>
+              <TouchableOpacity style={{ flex: 1 }} onPress={() => { setDraftId(item.id); setSlides(item.slides || []); setAspectRatio(item.aspectRatio || '1:1'); setCaption(item.caption || ''); setLocation(item.location || ''); setTaggedUids(item.taggedUids || []); setPhotoTags(item.photoTags || []); setCollabUids(item.collaboratorUids || []); setAudience(item.audience || 'everyone'); setDraftsOpen(false); }}>
                 <Text style={{ color: c.text, fontWeight: '700' }}>{item.caption ? item.caption.slice(0, 36) : `${item.slides?.length || 0} media slide(s)`}</Text>
                 <Text style={{ color: c.muted, fontSize: 11 }}>{new Date(item.updatedAt).toLocaleString()}</Text>
               </TouchableOpacity>
@@ -409,3 +413,4 @@ const styles = StyleSheet.create({
   pubBtn: { backgroundColor: BRAND, padding: 15, borderRadius: 12, alignItems: 'center' },
   pubText: { color: BRAND_TEXT, fontWeight: '800', fontSize: 15 },
 });
+      
