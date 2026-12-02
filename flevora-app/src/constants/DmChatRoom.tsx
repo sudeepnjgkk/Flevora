@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, FlatList, Image, StyleSheet, Alert, Linking } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
@@ -69,12 +69,14 @@ function MusicClipBubble({ track, mine, c }: { track: any; mine: boolean; c: any
 
 export function DmChatRoom({ myUid, me, chatId: propChatId, convo, targetUid, targetName, otherUser, msgs, onBack, onForward, c }: any) {
   const router = useRouter();
+  const listRef = useRef<FlatList>(null);
   const [text, setText] = useState('');
   const [replyTo, setReplyTo] = useState<any>(null);
   const [editing, setEditing] = useState<any>(null);
   const [menuMsg, setMenuMsg] = useState<any>(null);
   const [infoOpen, setInfoOpen] = useState(false);
   const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
+  const [highlightedMsgId, setHighlightedMsgId] = useState('');
   const [chatColor, setChatColor] = useState(NEON.purple);
   const [recording, setRecording] = useState(false);
   const [callingBusy, setCallingBusy] = useState(false);
@@ -104,7 +106,7 @@ export function DmChatRoom({ myUid, me, chatId: propChatId, convo, targetUid, ta
       setCallingBusy(false);
     }
   };
-    const sendMsg = async (mediaUrl = '', mediaType = 'text', extraData?: Record<string, any>) => {
+  const sendMsg = async (mediaUrl = '', mediaType = 'text', extraData?: Record<string, any>) => {
     const body = extraData?.textOverride !== undefined ? extraData.textOverride : text.trim();
     if (blocked || (!body && !mediaUrl && !extraData?.stickerData && !extraData?.musicData)) return;
     if (editing) {
@@ -192,6 +194,14 @@ export function DmChatRoom({ myUid, me, chatId: propChatId, convo, targetUid, ta
 
   const visibleMsgs = (msgs || []).filter((m: any) => !(Array.isArray(m.deletedFor) && m.deletedFor.includes(myUid)));
 
+  const jumpToMessage = (msgId: string) => {
+    const idx = visibleMsgs.findIndex((m: any) => m.id === msgId);
+    if (idx < 0) return Alert.alert('Not Loaded', 'This older message is outside the currently loaded chat window.');
+    setHighlightedMsgId(msgId);
+    setTimeout(() => setHighlightedMsgId(''), 2500);
+    try { listRef.current?.scrollToIndex({ index: idx, animated: true, viewPosition: 0.5 }); } catch {}
+  };
+
   return (
     <View style={{ flex: 1, backgroundColor: c.background }}>
       <View style={[s.hdr, { borderBottomColor: c.border }]}>
@@ -210,7 +220,12 @@ export function DmChatRoom({ myUid, me, chatId: propChatId, convo, targetUid, ta
       </View>
 
       <FlatList
-        inverted data={visibleMsgs} keyExtractor={(i) => i.id} contentContainerStyle={{ padding: 14 }}
+        ref={listRef}
+        inverted
+        data={visibleMsgs}
+        keyExtractor={(i) => i.id}
+        contentContainerStyle={{ padding: 14 }}
+        onScrollToIndexFailed={() => {}}
         ListEmptyComponent={<Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>Say hi to start the conversation!</Text>}
         renderItem={({ item }) => {
           const mine = item.senderUid === myUid;
@@ -231,6 +246,7 @@ export function DmChatRoom({ myUid, me, chatId: propChatId, convo, targetUid, ta
           }
           const reactList = item.reactions && Object.keys(item.reactions).length ? Object.values(item.reactions).join(' ') : item.reaction || '';
           const isTransparentSticker = item.mediaType === 'sticker' && item.stickerData?.emoji;
+          const isHighlighted = highlightedMsgId === item.id;
           return (
             <View style={{ alignItems: mine ? 'flex-end' : 'flex-start', marginBottom: 12 }}>
               {isGroup && !mine && <Text style={{ color: c.muted, fontSize: 11, marginBottom: 2 }}>@{item.senderName || 'user'}</Text>}
@@ -244,6 +260,7 @@ export function DmChatRoom({ myUid, me, chatId: propChatId, convo, targetUid, ta
                     isTransparentSticker
                       ? { backgroundColor: item.stickerData.bg || '#FFF', paddingHorizontal: 14, paddingVertical: 10 }
                       : mine ? { backgroundColor: chatColor } : { backgroundColor: c.card, borderWidth: 1, borderColor: c.border },
+                    isHighlighted && { borderWidth: 2.5, borderColor: BRAND },
                   ]}
                 >
                   {!!item.replyTo && <View style={s.repBox}><Text style={{ color: mine ? '#eee' : c.muted, fontSize: 11 }} numberOfLines={1}>↩ {item.replyTo.text}</Text></View>}
@@ -317,7 +334,7 @@ export function DmChatRoom({ myUid, me, chatId: propChatId, convo, targetUid, ta
         visible={mediaPickerOpen}
         onClose={() => setMediaPickerOpen(false)}
         myUid={myUid}
-        dataSaver={Boolean(me?.dataSaver)}
+        dataSaver={Boolean(me?.dataSaverEnabled || me?.dataSaver)}
         c={c}
         onSendGif={(g) => sendMsg(g.url, 'gif', { textOverride: '' })}
         onSendSticker={(st: any) => {
@@ -327,7 +344,21 @@ export function DmChatRoom({ myUid, me, chatId: propChatId, convo, targetUid, ta
         onSendMusic={(tr) => sendMsg('', 'music', { textOverride: tr.title, musicData: tr })}
       />
 
-      <ChatInfoModal visible={infoOpen} onClose={() => setInfoOpen(false)} myUid={myUid} chatId={chatId} convo={convo} otherUser={otherUser} msgs={visibleMsgs} c={c} chatColor={chatColor} onChangeColor={setChatColor} onLeaveOrDelete={() => { updateDoc(doc(db, 'users', myUid), { hiddenChats: arrayUnion(targetUid || chatId) }); onBack(); }} />
+      <ChatInfoModal
+        visible={infoOpen}
+        onClose={() => setInfoOpen(false)}
+        myUid={myUid}
+        me={me}
+        chatId={chatId}
+        convo={convo}
+        otherUser={otherUser}
+        msgs={visibleMsgs}
+        c={c}
+        chatColor={chatColor}
+        onChangeColor={setChatColor}
+        onJumpToMessage={jumpToMessage}
+        onLeaveOrDelete={() => { updateDoc(doc(db, 'users', myUid), { hiddenChats: arrayUnion(targetUid || chatId) }); onBack(); }}
+      />
       {activeCall && <DmCallOverlayModal visible={!!activeCall} initialCall={activeCall} myUid={myUid} onClose={() => setActiveCall(null)} />}
     </View>
   );
@@ -347,4 +378,4 @@ const s = StyleSheet.create({
   inpBar: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: 0.5 },
   inp: { flex: 1, borderWidth: 1, borderRadius: 22, paddingHorizontal: 14, paddingVertical: 8, fontSize: 14, maxHeight: 90 },
 });
-                                    
+                                                                 
