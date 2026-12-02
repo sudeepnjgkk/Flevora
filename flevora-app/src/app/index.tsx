@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, Image, TouchableOpacity, FlatList, Dimensions, StyleSheet, RefreshControl, Modal, TextInput } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { View, Text, Image, TouchableOpacity, FlatList, Dimensions, StyleSheet, RefreshControl, Modal, TextInput, ActivityIndicator, AppState } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -9,6 +9,7 @@ import { FeedHeader, CommentModal } from '../constants/FeedHeader';
 import { ShareModal } from '../constants/ShareModal';
 import { StoryViewerModal } from '../constants/StoryViewerModal';
 import { useTheme, BRAND, BRAND_TEXT, NEON } from '../constants/theme';
+import { useLang } from '../constants/i18n';
 import { AnimatedLikeButton, DoubleTapHeartOverlay } from '../constants/LikeComponents';
 import { formatLikesLabel, togglePostLike } from '../constants/likeSystem';
 import { RepostButton, RepostSheetModal, RepostersModal } from '../constants/RepostModals';
@@ -18,6 +19,10 @@ import { toggleSavePost } from '../constants/saveSystem';
 import { updatePublishedPost } from '../constants/postCreationSystem';
 import { FlevoraActionSheet, FlevoraConfirmSheet, SheetActionItem } from '../constants/FlevoraActionSheet';
 import { HomeCarousel, RichCaption } from '../constants/HomeFeedExtras';
+import {
+  getOptimizedVideoUrl, getVideoPosterUrl, resolveVideoPolicy,
+  trackVideoPreloadState, videoT,
+} from '../constants/videoPreloadSystem';
 
 const W = Dimensions.get('window').width;
 
@@ -31,32 +36,108 @@ const formatTime = (ts: any) => {
   return `${Math.floor(diff / 1440)}d ago`;
 };
 
-function PostVideo({ uri, active, focused, onOpenReel, onDoubleTap }: { uri: string; active: boolean; focused: boolean; onOpenReel: () => void; onDoubleTap: () => void }) {
+function PostVideo({
+  uri, posterUri, active, isNext, focused, appActive, autoplayAllowed, preferLite,
+  tapToPlayLabel, errorLabel, retryLabel, onOpenReel, onDoubleTap,
+}: {
+  uri: string; posterUri: string; active: boolean; isNext: boolean; focused: boolean;
+  appActive: boolean; autoplayAllowed: boolean; preferLite: boolean;
+  tapToPlayLabel: string; errorLabel: string; retryLabel: string;
+  onOpenReel: () => void; onDoubleTap: () => void;
+}) {
   const [muted, setMuted] = useState(false);
-  const player = useVideoPlayer(uri, (p) => { p.loop = true; p.muted = false; });
+  const [manualStarted, setManualStarted] = useState(false);
+  const [buffering, setBuffering] = useState(false);
+  const [failed, setFailed] = useState(false);
 
-  useEffect(() => { player.muted = muted; }, [muted, player]);
+  const playUrl = useMemo(() => getOptimizedVideoUrl(uri, preferLite), [uri, preferLite]);
+  const shouldMountPlayer = Boolean(playUrl && focused && appActive && ((active && (autoplayAllowed || manualStarted)) || (isNext && autoplayAllowed)));
+
+  const player = useVideoPlayer(shouldMountPlayer ? playUrl : '', (p) => {
+    p.loop = true;
+    p.muted = active ? muted : true;
+  });
+
   useEffect(() => {
-    if (focused && active) { player.muted = muted; player.play(); } else { player.pause(); }
-  }, [focused, active, muted, player]);
+    if (!active) setManualStarted(false);
+  }, [active]);
+
+  useEffect(() => {
+    if (!shouldMountPlayer || typeof player?.addListener !== 'function') return;
+    const sub = player.addListener('statusChange', ({ status }) => {
+      setBuffering(status === 'loading');
+      setFailed(status === 'error');
+      if (status === 'readyToPlay') trackVideoPreloadState(uri, active ? 'playing' : 'ready');
+      else if (status === 'error') trackVideoPreloadState(uri, 'failed');
+    });
+    return () => sub?.remove?.();
+  }, [player, shouldMountPlayer, uri, active]);
+
+  useEffect(() => {
+    if (!shouldMountPlayer) return;
+    player.muted = active ? muted : true;
+    if (active && (autoplayAllowed || manualStarted)) {
+      trackVideoPreloadState(uri, 'playing');
+      player.play();
+    } else {
+      if (isNext && autoplayAllowed) trackVideoPreloadState(uri, 'preloading');
+      else trackVideoPreloadState(uri, 'paused');
+      player.pause();
+    }
+  }, [shouldMountPlayer, active, isNext, muted, autoplayAllowed, manualStarted, player, uri]);
 
   return (
     <View style={s.mediaWrap}>
-      <DoubleTapHeartOverlay onDoubleTap={onDoubleTap} onSingleTap={() => { player.pause(); onOpenReel(); }}>
-        <VideoView player={player} style={s.media} surfaceType="textureView" nativeControls={false} contentFit="cover" />
+      {!!posterUri && <Image source={{ uri: posterUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
+      <DoubleTapHeartOverlay
+        onDoubleTap={onDoubleTap}
+        onSingleTap={() => {
+          if (!autoplayAllowed && !manualStarted) { setManualStarted(true); return; }
+          try { player.pause(); } catch {}
+          onOpenReel();
+        }}
+      >
+        {shouldMountPlayer ? (
+          <VideoView player={player} style={s.media} surfaceType="textureView" nativeControls={false} contentFit="cover" />
+        ) : (
+          <View style={s.media} />
+        )}
       </DoubleTapHeartOverlay>
+
+      {!autoplayAllowed && !manualStarted && active && !failed && (
+        <TouchableOpacity onPress={() => setManualStarted(true)} style={s.dataSaverPill} activeOpacity={0.85}>
+          <Ionicons name="play" size={16} color="#fff" />
+          <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>{tapToPlayLabel}</Text>
+        </TouchableOpacity>
+      )}
+
+      {buffering && active && !failed && (
+        <ActivityIndicator size="small" color={BRAND} style={s.loaderCenter} />
+      )}
+
+      {failed && active && (
+        <View style={s.errOverlay}>
+          <Text style={{ color: '#fff', fontSize: 12, fontWeight: '700' }}>{errorLabel}</Text>
+          <TouchableOpacity onPress={() => { setFailed(false); setManualStarted(true); try { player.replace(playUrl); } catch {} }} style={s.retryBtn}>
+            <Text style={{ color: BRAND_TEXT, fontSize: 12, fontWeight: '800' }}>{retryLabel}</Text>
+          </TouchableOpacity>
+        </View>
+      )}
+
       <TouchableOpacity onPress={() => setMuted((m) => !m)} style={s.volBtn} hitSlop={10}>
         <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={17} color="#fff" />
       </TouchableOpacity>
     </View>
   );
 }
-
 export default function HomeScreen() {
   const router = useRouter();
   const { c } = useTheme();
+  const { lang } = useLang();
+  const VL = videoT(lang);
   const uid = auth.currentUser?.uid || '';
   const [focused, setFocused] = useState(true);
+  const [appActive, setAppActive] = useState(true);
   const [posts, setPosts] = useState<any[]>([]);
   const [stories, setStories] = useState<any[]>([]);
   const [userMap, setUserMap] = useState<Record<string, any>>({});
@@ -81,6 +162,11 @@ export default function HomeScreen() {
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
 
   useEffect(() => {
+    const sub = AppState.addEventListener('change', (st) => setAppActive(st === 'active'));
+    return () => sub.remove();
+  }, []);
+
+  useEffect(() => {
     const u1 = onSnapshot(query(collection(db, 'posts'), orderBy('createdAt', 'desc'), limit(limitCount)), (snap) => {
       const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       setPosts(list);
@@ -98,6 +184,7 @@ export default function HomeScreen() {
     }, () => {});
     return () => { u1(); u2(); u3(); };
   }, [uid, limitCount]);
+
   const toggleLike = (post: any, forceLike = false) => {
     const prevLikes: string[] = Array.isArray(post.likes) ? post.likes : [];
     togglePostLike({
@@ -132,6 +219,12 @@ export default function HomeScreen() {
     if (p.audience === 'followers') return Array.isArray(me?.following) && me.following.includes(p.uid);
     return true;
   });
+
+  const policy = resolveVideoPolicy(me, false);
+  const activeIdx = visiblePosts.findIndex((p) => p.id === activeId);
+  const nextVideoPostId = policy.preloadWindow > 0 && activeIdx >= 0
+    ? (visiblePosts.slice(activeIdx + 1).find((p) => p.mediaType === 'video' || (Array.isArray(p.mediaTypes) && p.mediaTypes.includes('video')))?.id || '')
+    : '';
 
   const postSheetItems: SheetActionItem[] = menuPost ? [
     ...(menuPost.uid === uid ? [
@@ -169,6 +262,10 @@ export default function HomeScreen() {
         ListHeaderComponent={<FeedHeader />}
         onViewableItemsChanged={onView}
         viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}
+        windowSize={5}
+        maxToRenderPerBatch={3}
+        initialNumToRender={4}
+        removeClippedSubviews
         onEndReached={() => setLimitCount((n) => n + 10)}
         onEndReachedThreshold={0.4}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); setTimeout(() => setRefreshing(false), 600); }} />}
@@ -188,6 +285,7 @@ export default function HomeScreen() {
             const reposterFriendUid = repostsArr.find((rUid: string) => rUid !== uid && myFollowing.includes(rUid));
             const mediaArr: string[] = Array.isArray(item.media) && item.media.length > 0 ? item.media : [item.mediaUrl].filter(Boolean);
             const likesText = typeof formatLikesLabel === 'function' ? formatLikesLabel(likesArr.length) : `${likesArr.length} likes`;
+            const posterUri = getVideoPosterUrl(item, policy.lowerQualityPreviews);
 
             return (
               <View style={[s.card, { borderBottomColor: c.border }]}>
@@ -222,7 +320,22 @@ export default function HomeScreen() {
                     mediaArr={mediaArr}
                     renderSlide={(uri, idx) => (
                       item.mediaTypes?.[idx] === 'video' ? (
-                        <PostVideo key={idx} uri={uri} active={item.id === activeId} focused={focused} onOpenReel={() => router.push(`/reels?startId=${item.id}` as any)} onDoubleTap={() => toggleLike(item, true)} />
+                        <PostVideo
+                          key={idx}
+                          uri={uri}
+                          posterUri={posterUri}
+                          active={item.id === activeId}
+                          isNext={item.id === nextVideoPostId && idx === 0}
+                          focused={focused}
+                          appActive={appActive}
+                          autoplayAllowed={policy.autoplayAllowed}
+                          preferLite={policy.preferLiteQuality}
+                          tapToPlayLabel={VL.tapToPlay}
+                          errorLabel={VL.videoFailed}
+                          retryLabel={VL.retry}
+                          onOpenReel={() => router.push(`/reels?startId=${item.id}` as any)}
+                          onDoubleTap={() => toggleLike(item, true)}
+                        />
                       ) : (
                         <DoubleTapHeartOverlay key={idx} onDoubleTap={() => toggleLike(item, true)}>
                           <Image source={{ uri }} style={s.media} resizeMode="cover" />
@@ -231,7 +344,21 @@ export default function HomeScreen() {
                     )}
                   />
                 ) : item.mediaType === 'video' ? (
-                  <PostVideo uri={item.mediaUrl} active={item.id === activeId} focused={focused} onOpenReel={() => router.push(`/reels?startId=${item.id}` as any)} onDoubleTap={() => toggleLike(item, true)} />
+                  <PostVideo
+                    uri={item.mediaUrl}
+                    posterUri={posterUri}
+                    active={item.id === activeId}
+                    isNext={item.id === nextVideoPostId}
+                    focused={focused}
+                    appActive={appActive}
+                    autoplayAllowed={policy.autoplayAllowed}
+                    preferLite={policy.preferLiteQuality}
+                    tapToPlayLabel={VL.tapToPlay}
+                    errorLabel={VL.videoFailed}
+                    retryLabel={VL.retry}
+                    onOpenReel={() => router.push(`/reels?startId=${item.id}` as any)}
+                    onDoubleTap={() => toggleLike(item, true)}
+                  />
                 ) : (
                   <DoubleTapHeartOverlay onDoubleTap={() => toggleLike(item, true)}>
                     <Image source={{ uri: item.mediaUrl }} style={s.media} resizeMode="cover" />
@@ -328,13 +455,16 @@ const s = StyleSheet.create({
   rowHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 12, paddingVertical: 10 },
   avRing: { width: 40, height: 40, borderRadius: 20, borderWidth: 2, justifyContent: 'center', alignItems: 'center', padding: 2 },
   av: { width: 32, height: 32, borderRadius: 16 },
-  mediaWrap: { width: W, height: W * 1.15, backgroundColor: '#000' },
+  mediaWrap: { width: W, height: W * 1.15, backgroundColor: '#000', justifyContent: 'center', alignItems: 'center' },
   media: { width: W, height: W * 1.15, backgroundColor: '#000' },
   volBtn: { position: 'absolute', right: 12, bottom: 12, width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', alignItems: 'center', zIndex: 20, elevation: 20 },
+  dataSaverPill: { position: 'absolute', flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: 'rgba(0,0,0,0.72)', paddingHorizontal: 14, paddingVertical: 8, borderRadius: 20, zIndex: 18 },
+  loaderCenter: { position: 'absolute', zIndex: 18 },
+  errOverlay: { position: 'absolute', backgroundColor: 'rgba(0,0,0,0.78)', padding: 14, borderRadius: 12, alignItems: 'center', gap: 8, zIndex: 22 },
+  retryBtn: { backgroundColor: BRAND, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8 },
   actions: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 10 },
   eBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 20 },
   eCard: { borderRadius: 16, padding: 16, gap: 10 },
   eInp: { borderRadius: 10, padding: 12 },
   eBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
 });
-                      
