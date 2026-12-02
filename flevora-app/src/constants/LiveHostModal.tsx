@@ -5,73 +5,16 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { CameraView } from 'expo-camera';
-import {
-  LiveKitRoom, VideoTrack, isTrackReference, useConnectionState, useLocalParticipant, useTracks,
-} from '@livekit/react-native';
-import { ConnectionState, Track } from 'livekit-client';
 import { collection, doc, limit, onSnapshot, orderBy, query, updateDoc } from 'firebase/firestore';
 import { auth, db } from '../config';
 import { useTheme, BRAND, BRAND_TEXT } from './theme';
-import { requestLiveServerAction, requestLiveStreamToken } from './liveProvider';
 import {
-  deleteLiveComment, endLiveSession, moderateViewer, pinLiveComment,
-  reportLiveContent, respondGuestRequest, sendLiveChatMessage,
+  LiveQuestion, deleteLiveComment, dismissLiveQuestion, endLiveSession,
+  markLiveQuestionAnswered, moderateViewer, pinLiveComment, reportLiveContent,
+  respondGuestRequest, selectLiveQuestion, sendLiveChatMessage,
   syncLiveViewerCount, toggleLiveComments, toggleModerator,
 } from './liveSystem';
 import { ShareModal } from './ShareModal';
-
-function HostLiveStage({
-  camOn, facing, onFlipCamera,
-}: {
-  camOn: boolean;
-  facing: 'front' | 'back';
-  onFlipCamera: () => void;
-}) {
-  const tracks = useTracks([Track.Source.Camera]);
-  const connState = useConnectionState();
-  const { localParticipant } = useLocalParticipant();
-  const validTracks = tracks.filter(isTrackReference);
-  const localTrack = validTracks.find((t) => t.participant.isLocal);
-  const guestTracks = validTracks.filter((t) => !t.participant.isLocal).slice(0, 3);
-
-  useEffect(() => {
-    const pub = localParticipant?.getTrackPublication(Track.Source.Camera);
-    const vidTrack: any = pub?.track;
-    if (vidTrack && typeof vidTrack.restartTrack === 'function') {
-      vidTrack.restartTrack({ facingMode: facing === 'front' ? 'user' : 'environment' }).catch(() => {});
-    }
-  }, [facing, localParticipant]);
-
-  return (
-    <View style={StyleSheet.absoluteFill}>
-      {camOn && localTrack ? (
-        <VideoTrack trackRef={localTrack} style={StyleSheet.absoluteFill} objectFit="cover" />
-      ) : (
-        <View style={[StyleSheet.absoluteFill, styles.camOffBg]}>
-          <Ionicons name="videocam-off" size={44} color="#9CA3AF" />
-          <Text style={{ color: '#D1D5DB', marginTop: 8, fontWeight: '700' }}>
-            {camOn ? (connState === ConnectionState.Connected ? 'Starting camera...' : `LiveKit: ${connState}`) : 'Camera Paused'}
-          </Text>
-        </View>
-      )}
-
-      {guestTracks.length > 0 && (
-        <View style={styles.guestGrid}>
-          {guestTracks.map((gt) => (
-            <View key={gt.participant.identity} style={styles.guestTile}>
-              <VideoTrack trackRef={gt} style={StyleSheet.absoluteFill} objectFit="cover" />
-              <View style={styles.guestLabel}>
-                <Text style={{ color: '#fff', fontSize: 10, fontWeight: '800' }} numberOfLines={1}>
-                  @{gt.participant.name || 'Guest'}
-                </Text>
-              </View>
-            </View>
-          ))}
-        </View>
-      )}
-    </View>
-  );
-}
 
 export function LiveHostModal({
   visible, liveId, initialFacing, initialCameraOn, initialMicOn, providerBlocker, onClose,
@@ -91,9 +34,7 @@ export function LiveHostModal({
   const [messages, setMessages] = useState<any[]>([]);
   const [viewers, setViewers] = useState<any[]>([]);
   const [guestReqs, setGuestReqs] = useState<any[]>([]);
-
-  const [lkCreds, setLkCreds] = useState<{ token: string; wsUrl: string } | null>(null);
-  const [lkError, setLkError] = useState<string | null>(providerBlocker);
+  const [questions, setQuestions] = useState<LiveQuestion[]>([]);
 
   const [facing, setFacing] = useState<'front' | 'back'>(initialFacing);
   const [camOn, setCamOn] = useState(initialCameraOn);
@@ -101,20 +42,12 @@ export function LiveHostModal({
   const [elapsedSec, setElapsedSec] = useState(0);
 
   const [chatText, setChatText] = useState('');
-  const [panel, setPanel] = useState<'none' | 'viewers' | 'guests'>('none');
+  const [panel, setPanel] = useState<'none' | 'viewers' | 'guests' | 'qa'>('none');
   const [endedSummary, setEndedSummary] = useState<{ durationSec: number; peakViewers: number; joins: number; comments: number; reactions: number } | null>(null);
   const [shareOpen, setShareOpen] = useState(false);
 
   useEffect(() => {
     if (!visible || !liveId) return;
-    requestLiveStreamToken({ liveId, role: 'host' }).then((res) => {
-      if (res.ok && res.token && res.wsUrl) {
-        setLkCreds({ token: res.token, wsUrl: res.wsUrl });
-        setLkError(null);
-      } else {
-        setLkError(res.blockerReason || 'LiveKit token unavailable.');
-      }
-    });
     const u1 = onSnapshot(doc(db, 'live_sessions', liveId), (s) => {
       if (s.exists()) setLive({ id: s.id, ...s.data() });
     });
@@ -128,7 +61,12 @@ export function LiveHostModal({
     const u4 = onSnapshot(collection(db, 'live_sessions', liveId, 'guest_requests'), (s) => {
       setGuestReqs(s.docs.map((d) => ({ id: d.id, ...d.data() })));
     });
-    return () => { u1(); u2(); u3(); u4(); };
+    const u5 = onSnapshot(
+      query(collection(db, 'live_sessions', liveId, 'questions'), orderBy('createdAtMs', 'desc'), limit(30)),
+      (s) => setQuestions(s.docs.map((d) => ({ id: d.id, ...d.data() } as LiveQuestion))),
+      () => {}
+    );
+    return () => { u1(); u2(); u3(); u4(); u5(); };
   }, [visible, liveId]);
 
   useEffect(() => {
@@ -152,9 +90,7 @@ export function LiveHostModal({
         text: 'End Live',
         style: 'destructive',
         onPress: async () => {
-          await requestLiveServerAction('end', { liveId });
           const dur = await endLiveSession(liveId, live?.startedAtMs || Date.now());
-          setLkCreds(null);
           setEndedSummary({
             durationSec: dur,
             peakViewers: live?.peakViewers || viewers.length,
@@ -189,19 +125,17 @@ export function LiveHostModal({
     await updateDoc(doc(db, 'live_sessions', liveId), { micEnabled: next }).catch(() => {});
   };
 
-  const handleGuestDecision = async (guestUid: string, status: 'accepted' | 'declined' | 'removed') => {
-    const serverRes = await requestLiveServerAction('guest_respond', { liveId, guestUid, status });
-    if (!serverRes.ok) {
-      await respondGuestRequest(liveId, guestUid, status);
-    }
-  };
-
   const handleSendChat = async () => {
     if (!chatText.trim()) return;
     try {
       await sendLiveChatMessage({
-        liveId, uid, username: live?.hostUsername || 'host', avatar: live?.hostAvatar || '',
-        text: chatText, isHost: true, isModerator: false,
+        liveId,
+        uid,
+        username: live?.hostUsername || 'host',
+        avatar: live?.hostAvatar || '',
+        text: chatText,
+        isHost: true,
+        isModerator: false,
       });
       setChatText('');
     } catch (e: any) {
@@ -211,22 +145,31 @@ export function LiveHostModal({
 
   const fmtDur = (sec: number) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
   const pendingGuests = guestReqs.filter((g) => g.status === 'pending' && g.direction === 'viewer_request');
-  const activeGuestList = guestReqs.filter((g) => g.status === 'accepted');
+  const pendingQuestions = questions.filter((q) => q.status !== 'answered');
   const mods: string[] = Array.isArray(live?.moderators) ? live.moderators : [];
-
-  if (endedSummary) {
+    if (endedSummary) {
     return (
       <Modal visible={visible} animationType="fade" onRequestClose={onClose}>
         <View style={[styles.endWrap, { backgroundColor: c.background }]}>
-          <Ionicons name="radio-outline" size={44} color={c.accentText} />
+          <Ionicons name="radio-outline" size={44} color={BRAND} />
           <Text style={[styles.endTitle, { color: c.text }]}>Live Video Ended</Text>
-          <Text style={{ color: c.muted, fontSize: 13, marginBottom: 20 }}>{live?.title || 'Live Session'}</Text>
+          <Text style={{ color: c.muted, fontSize: 13, marginBottom: 20 }}>
+            {live?.title || 'Live Session'}
+          </Text>
           <View style={[styles.summaryCard, { backgroundColor: c.card, borderColor: c.border }]}>
             <View style={styles.sumRow}><Text style={{ color: c.muted }}>Duration</Text><Text style={{ color: c.text, fontWeight: '800' }}>{fmtDur(endedSummary.durationSec)}</Text></View>
             <View style={styles.sumRow}><Text style={{ color: c.muted }}>Peak Concurrent Viewers</Text><Text style={{ color: c.text, fontWeight: '800' }}>{endedSummary.peakViewers}</Text></View>
             <View style={styles.sumRow}><Text style={{ color: c.muted }}>Total Viewer Joins</Text><Text style={{ color: c.text, fontWeight: '800' }}>{endedSummary.joins}</Text></View>
             <View style={styles.sumRow}><Text style={{ color: c.muted }}>Comments</Text><Text style={{ color: c.text, fontWeight: '800' }}>{endedSummary.comments}</Text></View>
             <View style={styles.sumRow}><Text style={{ color: c.muted }}>Reactions</Text><Text style={{ color: c.text, fontWeight: '800' }}>{endedSummary.reactions}</Text></View>
+          </View>
+          <View style={[styles.summaryCard, { backgroundColor: c.card, borderColor: c.border, marginTop: 10 }]}>
+            <Text style={{ color: c.text, fontWeight: '700', fontSize: 13 }}>Replay Status</Text>
+            <Text style={{ color: c.muted, fontSize: 12, marginTop: 4 }}>
+              {live?.recordingConsent
+                ? 'Replay recording requires server-side LiveKit Egress / Firebase Blaze. No video file was stored on Spark Free Plan.'
+                : 'Recording was turned off for this Live.'}
+            </Text>
           </View>
           <TouchableOpacity onPress={onClose} style={[styles.doneBtn, { backgroundColor: BRAND }]}>
             <Text style={{ color: BRAND_TEXT, fontWeight: '900', fontSize: 15 }}>Done</Text>
@@ -239,19 +182,7 @@ export function LiveHostModal({
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={confirmEndLive}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.hostWrap}>
-        {lkCreds ? (
-          <LiveKitRoom
-            serverUrl={lkCreds.wsUrl}
-            token={lkCreds.token}
-            connect={true}
-            audio={micOn}
-            video={camOn}
-            options={{ adaptiveStream: true }}
-            onError={(e) => setLkError(e?.message || 'LiveKit connection error')}
-          >
-            <HostLiveStage camOn={camOn} facing={facing} onFlipCamera={() => setFacing((f) => (f === 'front' ? 'back' : 'front'))} />
-          </LiveKitRoom>
-        ) : camOn ? (
+        {camOn ? (
           <CameraView style={StyleSheet.absoluteFill} facing={facing} />
         ) : (
           <View style={[StyleSheet.absoluteFill, styles.camOffBg]}>
@@ -267,16 +198,37 @@ export function LiveHostModal({
             <Ionicons name="eye" size={14} color="#fff" />
             <Text style={styles.pillTxt}>{viewers.length}</Text>
           </TouchableOpacity>
+          <TouchableOpacity onPress={() => setPanel('qa')} style={styles.pill}>
+            <Ionicons name="help-circle-outline" size={14} color={pendingQuestions.length ? BRAND : '#fff'} />
+            <Text style={styles.pillTxt}>Q&A ({pendingQuestions.length})</Text>
+          </TouchableOpacity>
           <View style={{ flex: 1 }} />
           <TouchableOpacity onPress={confirmEndLive} style={styles.endBtn}>
             <Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>End</Text>
           </TouchableOpacity>
         </View>
 
-        {!!lkError && (
+        {!!providerBlocker && (
           <View style={styles.blockerBanner}>
             <Ionicons name="warning-outline" size={16} color="#FDE047" />
-            <Text style={styles.blockerTxt}>{lkError}</Text>
+            <Text style={styles.blockerTxt}>
+              Local Preview + Firestore Chat/Presence Active. Remote WebRTC video/audio & multi-guest streams require LiveKit token server + native SDK.
+            </Text>
+          </View>
+        )}
+
+        {!!live?.activeQuestion?.text && (
+          <View style={styles.qaCard}>
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: BRAND, fontSize: 10, fontWeight: '900' }}>Q&A • @{live.activeQuestion.username}</Text>
+              <Text style={{ color: '#fff', fontSize: 13, fontWeight: '700', marginTop: 2 }}>{live.activeQuestion.text}</Text>
+            </View>
+            <TouchableOpacity onPress={() => markLiveQuestionAnswered(liveId, live.activeQuestion.id)} style={{ padding: 6 }}>
+              <Ionicons name="checkmark-circle" size={20} color="#10B981" />
+            </TouchableOpacity>
+            <TouchableOpacity onPress={() => selectLiveQuestion(liveId, null)} style={{ padding: 4 }}>
+              <Ionicons name="close" size={18} color="#fff" />
+            </TouchableOpacity>
           </View>
         )}
 
@@ -297,7 +249,7 @@ export function LiveHostModal({
             data={messages}
             inverted
             keyExtractor={(m) => m.id}
-            style={{ maxHeight: 210 }}
+            style={{ maxHeight: 220 }}
             renderItem={({ item }) => (
               <TouchableOpacity
                 onLongPress={() => {
@@ -356,12 +308,29 @@ export function LiveHostModal({
             <View style={[styles.sheet, { backgroundColor: c.card }]}>
               <View style={styles.sheetHdr}>
                 <Text style={{ color: c.text, fontWeight: '800', fontSize: 16 }}>
-                  {panel === 'viewers' ? `Viewers (${viewers.length})` : `Guests (${activeGuestList.length} active • ${pendingGuests.length} pending)`}
+                  {panel === 'viewers' ? `Viewers (${viewers.length})` : panel === 'qa' ? `Live Q&A (${pendingQuestions.length})` : `Guest Requests (${pendingGuests.length})`}
                 </Text>
                 <TouchableOpacity onPress={() => setPanel('none')}><Ionicons name="close" size={22} color={c.text} /></TouchableOpacity>
               </View>
               <ScrollView style={{ maxHeight: 340 }}>
-                {panel === 'viewers' ? viewers.map((v) => {
+                {panel === 'qa' ? (
+                  pendingQuestions.length === 0 ? (
+                    <Text style={{ color: c.muted, textAlign: 'center', marginVertical: 24 }}>No viewer questions yet.</Text>
+                  ) : pendingQuestions.map((q) => (
+                    <View key={q.id} style={[styles.listRow, { borderBottomColor: c.border, alignItems: 'flex-start', gap: 8 }]}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={{ color: c.muted, fontSize: 11, fontWeight: '700' }}>@{q.username}</Text>
+                        <Text style={{ color: c.text, fontSize: 13, fontWeight: '700', marginTop: 2 }}>{q.text}</Text>
+                      </View>
+                      <TouchableOpacity onPress={() => { selectLiveQuestion(liveId, q); setPanel('none'); }} style={[styles.smBtn, { backgroundColor: BRAND }]}>
+                        <Text style={{ color: BRAND_TEXT, fontSize: 11, fontWeight: '800' }}>Display</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={() => dismissLiveQuestion(liveId, q.id)} style={[styles.smBtn, { backgroundColor: '#EF4444' }]}>
+                        <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700' }}>Dismiss</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ))
+                ) : panel === 'viewers' ? viewers.map((v) => {
                   const isMod = mods.includes(v.uid);
                   return (
                     <View key={v.uid} style={[styles.listRow, { borderBottomColor: c.border }]}>
@@ -378,31 +347,19 @@ export function LiveHostModal({
                       )}
                     </View>
                   );
-                }) : (
-                  <>
-                    {activeGuestList.map((g) => (
-                      <View key={`act_${g.uid}`} style={[styles.listRow, { borderBottomColor: c.border }]}>
-                        <Text style={{ color: c.text, fontWeight: '700', flex: 1 }}>@{g.username} (Live Co-Host)</Text>
-                        <TouchableOpacity onPress={() => handleGuestDecision(g.uid, 'removed')} style={[styles.smBtn, { backgroundColor: '#EF4444' }]}>
-                          <Text style={{ color: '#fff', fontSize: 11, fontWeight: '700' }}>Remove</Text>
-                        </TouchableOpacity>
-                      </View>
-                    ))}
-                    {pendingGuests.length === 0 && activeGuestList.length === 0 ? (
-                      <Text style={{ color: c.muted, textAlign: 'center', marginVertical: 24 }}>No guest requests yet.</Text>
-                    ) : pendingGuests.map((g) => (
-                      <View key={g.uid} style={[styles.listRow, { borderBottomColor: c.border }]}>
-                        <Text style={{ color: c.text, fontWeight: '700', flex: 1 }}>@{g.username}</Text>
-                        <TouchableOpacity onPress={() => handleGuestDecision(g.uid, 'accepted')} style={[styles.smBtn, { backgroundColor: BRAND, marginRight: 6 }]}>
-                          <Text style={{ color: BRAND_TEXT, fontSize: 11, fontWeight: '800' }}>Accept</Text>
-                        </TouchableOpacity>
-                        <TouchableOpacity onPress={() => handleGuestDecision(g.uid, 'declined')} style={[styles.smBtn, { backgroundColor: c.input }]}>
-                          <Text style={{ color: c.text, fontSize: 11, fontWeight: '700' }}>Decline</Text>
-                        </TouchableOpacity>
-                      </View>
-                    ))}
-                  </>
-                )}
+                }) : pendingGuests.length === 0 ? (
+                  <Text style={{ color: c.muted, textAlign: 'center', marginVertical: 24 }}>No pending guest requests.</Text>
+                ) : pendingGuests.map((g) => (
+                  <View key={g.uid} style={[styles.listRow, { borderBottomColor: c.border }]}>
+                    <Text style={{ color: c.text, fontWeight: '700', flex: 1 }}>@{g.username}</Text>
+                    <TouchableOpacity onPress={() => respondGuestRequest(liveId, g.uid, 'accepted')} style={[styles.smBtn, { backgroundColor: BRAND, marginRight: 6 }]}>
+                      <Text style={{ color: BRAND_TEXT, fontSize: 11, fontWeight: '800' }}>Accept</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={() => respondGuestRequest(liveId, g.uid, 'declined')} style={[styles.smBtn, { backgroundColor: c.input }]}>
+                      <Text style={{ color: c.text, fontSize: 11, fontWeight: '700' }}>Decline</Text>
+                    </TouchableOpacity>
+                  </View>
+                ))}
               </ScrollView>
             </View>
           </View>
@@ -421,10 +378,7 @@ export function LiveHostModal({
 const styles = StyleSheet.create({
   hostWrap: { flex: 1, backgroundColor: '#000', justifyContent: 'space-between' },
   camOffBg: { backgroundColor: '#111827', justifyContent: 'center', alignItems: 'center' },
-  guestGrid: { position: 'absolute', right: 12, top: 100, gap: 8, width: 104, zIndex: 20 },
-  guestTile: { width: 104, height: 140, borderRadius: 12, overflow: 'hidden', borderWidth: 1.5, borderColor: BRAND, backgroundColor: '#111827' },
-  guestLabel: { position: 'absolute', bottom: 4, left: 4, right: 4, backgroundColor: 'rgba(0,0,0,0.65)', borderRadius: 6, paddingHorizontal: 5, paddingVertical: 2 },
-  topBar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 48, paddingHorizontal: 14, zIndex: 30 },
+  topBar: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 48, paddingHorizontal: 14 },
   liveBadge: { backgroundColor: '#EF4444', paddingHorizontal: 9, paddingVertical: 4, borderRadius: 6 },
   liveBadgeTxt: { color: '#fff', fontWeight: '900', fontSize: 11 },
   pill: { flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 14 },
@@ -432,8 +386,9 @@ const styles = StyleSheet.create({
   endBtn: { backgroundColor: '#EF4444', paddingHorizontal: 14, paddingVertical: 6, borderRadius: 14 },
   blockerBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 14, marginTop: 8, backgroundColor: 'rgba(0,0,0,0.72)', padding: 10, borderRadius: 10 },
   blockerTxt: { color: '#FDE047', fontSize: 11, flex: 1, lineHeight: 15 },
+  qaCard: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 14, backgroundColor: 'rgba(17,24,39,0.88)', borderWidth: 1, borderColor: BRAND, padding: 12, borderRadius: 12 },
   pinnedBox: { flexDirection: 'row', alignItems: 'center', marginHorizontal: 14, backgroundColor: 'rgba(0,0,0,0.72)', padding: 10, borderRadius: 10 },
-  bottomArea: { paddingHorizontal: 12, paddingBottom: 24, zIndex: 30 },
+  bottomArea: { paddingHorizontal: 12, paddingBottom: 24 },
   chatRow: { backgroundColor: 'rgba(0,0,0,0.45)', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 10, marginBottom: 5, alignSelf: 'flex-start', maxWidth: '88%' },
   ctrlRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 8 },
   chatInput: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', color: '#fff', borderRadius: 20, paddingHorizontal: 14, paddingVertical: 8, fontSize: 13 },
@@ -450,3 +405,4 @@ const styles = StyleSheet.create({
   sumRow: { flexDirection: 'row', justifyContent: 'space-between' },
   doneBtn: { width: '100%', paddingVertical: 14, borderRadius: 14, alignItems: 'center', marginTop: 20 },
 });
+    
