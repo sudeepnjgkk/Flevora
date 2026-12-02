@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal, View, Text, TouchableOpacity, Image, TextInput, ScrollView,
-  ActivityIndicator, StyleSheet, Alert, PanResponder,
+  ActivityIndicator, StyleSheet, Alert, PanResponder, Animated,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
@@ -28,6 +28,71 @@ const FILTERS = [
 ];
 const BG_COLORS = ['#111827', '#1E3A8A', '#7C3AED', '#BE185D', '#065F46', '#B45309'];
 const PALETTE = ['#FFFFFF', '#D9FF36', '#EF4444', '#3B82F6', '#EC4899', '#10B981', '#000000'];
+
+function DraggableSticker({
+  st, disabled, onMove, onRemove,
+}: {
+  st: StoryStickerItem; disabled: boolean;
+  onMove: (id: string, x: number, y: number) => void;
+  onRemove: (id: string) => void;
+}) {
+  const pan = useRef(new Animated.ValueXY({ x: st.x, y: st.y })).current;
+  const posRef = useRef({ x: st.x, y: st.y });
+  const disabledRef = useRef(disabled);
+  disabledRef.current = disabled;
+
+  useEffect(() => {
+    posRef.current = { x: st.x, y: st.y };
+    pan.setValue({ x: st.x, y: st.y });
+  }, [st.x, st.y]);
+
+  const pr = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_, g) => !disabledRef.current && (Math.abs(g.dx) > 5 || Math.abs(g.dy) > 5),
+      onPanResponderGrant: () => {
+        pan.setOffset({ x: posRef.current.x, y: posRef.current.y });
+        pan.setValue({ x: 0, y: 0 });
+      },
+      onPanResponderMove: Animated.event([null, { dx: pan.x, dy: pan.y }], { useNativeDriver: false }),
+      onPanResponderRelease: (_, g) => {
+        pan.flattenOffset();
+        const nx = Math.max(8, Math.round(posRef.current.x + g.dx));
+        const ny = Math.max(60, Math.round(posRef.current.y + g.dy));
+        posRef.current = { x: nx, y: ny };
+        pan.setValue({ x: nx, y: ny });
+        onMove(st.id, nx, ny);
+      },
+    })
+  ).current;
+
+  return (
+    <Animated.View
+      {...pr.panHandlers}
+      style={[
+        s.stBadge,
+        {
+          left: 0,
+          top: 0,
+          transform: [{ translateX: pan.x }, { translateY: pan.y }],
+          backgroundColor: st.type === 'gif' ? 'transparent' : st.type === 'sticker' ? (st.data.bg || '#fff') : '#fff',
+        },
+      ]}
+    >
+      <TouchableOpacity activeOpacity={0.85} onLongPress={() => onRemove(st.id)}>
+        {st.type === 'gif' ? (
+          <Image source={{ uri: st.data.url }} style={{ width: 120, height: 120, borderRadius: 12 }} resizeMode="contain" />
+        ) : st.type === 'sticker' ? (
+          <Text style={{ color: st.data.fg || '#111', fontWeight: '900', fontSize: 15 }}>{st.data.emoji} {st.data.label}</Text>
+        ) : st.type === 'music' ? (
+          <Text style={{ color: '#111', fontWeight: '800', fontSize: 13 }}>♪ {st.data.title} • {st.data.artist}</Text>
+        ) : (
+          <Text style={{ color: '#111', fontWeight: '800', fontSize: 13 }}>{st.type.toUpperCase()}: {st.data.username || st.data.tag || st.data.place || st.data.question || st.data.prompt || st.data.title || st.data.label}</Text>
+        )}
+      </TouchableOpacity>
+    </Animated.View>
+  );
+}
 
 export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddYoursPrompt }: any) {
   const { lang } = useLang();
@@ -90,12 +155,13 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
     }
     try {
       musicPlayer.loop = true;
+      if (musicSticker.data.startSec) { try { musicPlayer.seekTo(musicSticker.data.startSec); } catch {} }
       musicPlayer.play();
     } catch {}
     return () => {
       try { musicPlayer.pause(); } catch {}
     };
-  }, [visible, mode, musicSticker?.data?.streamUrl, videoMuted, stickerOpen]);
+  }, [visible, mode, musicSticker?.data?.streamUrl, musicSticker?.data?.startSec, videoMuted, stickerOpen]);
 
   useEffect(() => {
     if (!visible) return;
@@ -325,17 +391,13 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
             ))}
 
             {stickers.map((st) => (
-              <TouchableOpacity key={st.id} onLongPress={() => setStickers((p) => p.filter((x) => x.id !== st.id))} style={[s.stBadge, { top: st.y, left: st.x, backgroundColor: st.type === 'gif' ? 'transparent' : st.type === 'sticker' ? (st.data.bg || '#fff') : '#fff' }]}>
-                {st.type === 'gif' ? (
-                  <Image source={{ uri: st.data.url }} style={{ width: 120, height: 120, borderRadius: 12 }} resizeMode="contain" />
-                ) : st.type === 'sticker' ? (
-                  <Text style={{ color: st.data.fg || '#111', fontWeight: '900', fontSize: 15 }}>{st.data.emoji} {st.data.label}</Text>
-                ) : st.type === 'music' ? (
-                  <Text style={{ color: '#111', fontWeight: '800', fontSize: 13 }}>♪ {st.data.title} • {st.data.artist}</Text>
-                ) : (
-                  <Text style={{ color: '#111', fontWeight: '800', fontSize: 13 }}>{st.type.toUpperCase()}: {st.data.username || st.data.tag || st.data.place || st.data.question || st.data.prompt || st.data.title || st.data.label}</Text>
-                )}
-              </TouchableOpacity>
+              <DraggableSticker
+                key={st.id}
+                st={st}
+                disabled={drawMode}
+                onMove={(id, x, y) => setStickers((p) => p.map((item) => (item.id === id ? { ...item, x, y } : item)))}
+                onRemove={(id) => setStickers((p) => p.filter((x) => x.id !== id))}
+              />
             ))}
 
             {askTxt && (
@@ -436,7 +498,7 @@ const s = StyleSheet.create({
   pTxtDark: { color: BRAND_TEXT, fontWeight: '800' },
   draftRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#1F2937', padding: 12, borderRadius: 12, marginBottom: 8 },
   overlayBox: { position: 'absolute', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 },
-  stBadge: { position: 'absolute', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12 },
+  stBadge: { position: 'absolute', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12, zIndex: 15 },
   txtBar: { position: 'absolute', bottom: 20, width: '90%', flexDirection: 'row', gap: 8, alignItems: 'center' },
   txtInp: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', color: '#fff', borderRadius: 12, padding: 12 },
   addTxtBtn: { backgroundColor: BRAND, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 12 },
@@ -445,4 +507,3 @@ const s = StyleSheet.create({
   fChip: { paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.15)', borderWidth: 1.5, borderColor: 'transparent' },
   audBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, backgroundColor: '#1F2937', paddingVertical: 12, borderRadius: 22 },
 });
-                        
