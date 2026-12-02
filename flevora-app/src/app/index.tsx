@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, Image, TouchableOpacity, FlatList, ScrollView, Dimensions, StyleSheet, RefreshControl, Modal, TextInput } from 'react-native';
+import { View, Text, Image, TouchableOpacity, FlatList, Dimensions, StyleSheet, RefreshControl, Modal, TextInput } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -17,6 +17,7 @@ import { SaveButton, SaveCollectionSheet } from '../constants/SaveModals';
 import { toggleSavePost } from '../constants/saveSystem';
 import { updatePublishedPost } from '../constants/postCreationSystem';
 import { FlevoraActionSheet, FlevoraConfirmSheet, SheetActionItem } from '../constants/FlevoraActionSheet';
+import { HomeCarousel, RichCaption } from '../constants/HomeFeedExtras';
 
 const W = Dimensions.get('window').width;
 
@@ -97,7 +98,7 @@ export default function HomeScreen() {
     }, () => {});
     return () => { u1(); u2(); u3(); };
   }, [uid, limitCount]);
-    const toggleLike = (post: any, forceLike = false) => {
+  const toggleLike = (post: any, forceLike = false) => {
     const prevLikes: string[] = Array.isArray(post.likes) ? post.likes : [];
     togglePostLike({
       post, myUid: uid, me, targetUser: userMap[post.uid], forceLike,
@@ -217,20 +218,18 @@ export default function HomeScreen() {
                 </View>
 
                 {mediaArr.length > 1 ? (
-                  <View>
-                    <ScrollView horizontal pagingEnabled showsHorizontalScrollIndicator={false}>
-                      {mediaArr.map((uri, idx) => (
-                        item.mediaTypes?.[idx] === 'video' ? (
-                          <PostVideo key={idx} uri={uri} active={item.id === activeId} focused={focused} onOpenReel={() => router.push(`/reels?startId=${item.id}` as any)} onDoubleTap={() => toggleLike(item, true)} />
-                        ) : (
-                          <DoubleTapHeartOverlay key={idx} onDoubleTap={() => toggleLike(item, true)}>
-                            <Image source={{ uri }} style={s.media} resizeMode="cover" />
-                          </DoubleTapHeartOverlay>
-                        )
-                      ))}
-                    </ScrollView>
-                    <View style={s.carBadge}><Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>{mediaArr.length} slides</Text></View>
-                  </View>
+                  <HomeCarousel
+                    mediaArr={mediaArr}
+                    renderSlide={(uri, idx) => (
+                      item.mediaTypes?.[idx] === 'video' ? (
+                        <PostVideo key={idx} uri={uri} active={item.id === activeId} focused={focused} onOpenReel={() => router.push(`/reels?startId=${item.id}` as any)} onDoubleTap={() => toggleLike(item, true)} />
+                      ) : (
+                        <DoubleTapHeartOverlay key={idx} onDoubleTap={() => toggleLike(item, true)}>
+                          <Image source={{ uri }} style={s.media} resizeMode="cover" />
+                        </DoubleTapHeartOverlay>
+                      )
+                    )}
+                  />
                 ) : item.mediaType === 'video' ? (
                   <PostVideo uri={item.mediaUrl} active={item.id === activeId} focused={focused} onOpenReel={() => router.push(`/reels?startId=${item.id}` as any)} onDoubleTap={() => toggleLike(item, true)} />
                 ) : (
@@ -256,7 +255,15 @@ export default function HomeScreen() {
                     {item.hideLikeCount && item.uid !== uid ? 'Liked by others' : likesText}
                   </Text>
                   {!!item.repostThoughts?.[uid] && <Text style={{ color: c.success, fontSize: 12, fontWeight: '600', marginTop: 2 }}>Your thought: "{item.repostThoughts[uid]}"</Text>}
-                  {!!item.caption && <Text style={{ color: c.text, marginTop: 3 }}><Text style={{ fontWeight: '700' }}>@{uname} </Text>{item.caption}</Text>}
+                  {!!item.caption && (
+                    <RichCaption
+                      authorUsername={uname}
+                      caption={item.caption}
+                      userMap={userMap}
+                      onOpenUser={(targetUid) => router.push(`/user/${targetUid}` as any)}
+                      onOpenTag={(tag) => router.navigate({ pathname: '/explore', params: { q: tag } } as any)}
+                    />
+                  )}
                   {!item.commentsDisabled && !!item.commentsCount && <TouchableOpacity onPress={() => setCommentPost(item)}><Text style={{ color: c.muted, fontSize: 12, marginTop: 3 }}>View all {item.commentsCount} comments</Text></TouchableOpacity>}
                   <Text style={{ color: c.muted, fontSize: 11, marginTop: 3 }}>{formatTime(item.createdAt)}</Text>
                 </View>
@@ -323,7 +330,6 @@ const s = StyleSheet.create({
   av: { width: 32, height: 32, borderRadius: 16 },
   mediaWrap: { width: W, height: W * 1.15, backgroundColor: '#000' },
   media: { width: W, height: W * 1.15, backgroundColor: '#000' },
-  carBadge: { position: 'absolute', top: 12, right: 12, backgroundColor: 'rgba(0,0,0,0.65)', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10 },
   volBtn: { position: 'absolute', right: 12, bottom: 12, width: 32, height: 32, borderRadius: 16, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'center', alignItems: 'center', zIndex: 20, elevation: 20 },
   actions: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 14, paddingVertical: 10 },
   eBg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'center', padding: 20 },
@@ -331,4 +337,4 @@ const s = StyleSheet.create({
   eInp: { borderRadius: 10, padding: 12 },
   eBtn: { flex: 1, paddingVertical: 12, borderRadius: 10, alignItems: 'center' },
 });
-                
+                      
