@@ -12,7 +12,7 @@ import { useLang } from './i18n';
 import { isValidHttpUrl, StoriesCapabilities, storyT } from './storiesCapabilities';
 import {
   AudiusTrack, FLEVORA_STICKERS, FlevoraSticker, GiphyItem, UserMediaPrefs,
-  fetchAudiusTracks, fetchGiphyItems, getMediaPrefs, recordRecentSticker,
+  fetchAudiusTracks, fetchFlevoraOriginalAudios, fetchGiphyItems, getMediaPrefs, recordRecentSticker,
   recordRecentTrack, recordSearchHistory, toggleFavSticker, toggleFavTrack,
 } from './mediaProviders';
 
@@ -51,11 +51,12 @@ export function StickerPickerModal({
   const [gifBusy, setGifBusy] = useState(false);
   const [gifMsg, setGifMsg] = useState('');
   const [tracks, setTracks] = useState<AudiusTrack[]>([]);
+  const [origTracks, setOrigTracks] = useState<AudiusTrack[]>([]);
   const [musicBusy, setMusicBusy] = useState(false);
   const [musicMsg, setMusicMsg] = useState('');
   const [previewTrack, setPreviewTrack] = useState<AudiusTrack | null>(null);
   const [clipStart, setClipStart] = useState(0);
-  const [musicFilter, setMusicFilter] = useState<'trending' | 'recent' | 'favorites'>('trending');
+  const [musicFilter, setMusicFilter] = useState<'trending' | 'original' | 'recent' | 'favorites'>('trending');
 
   const previewPlayer = useAudioPlayer(previewTrack?.streamUrl || '');
 
@@ -71,12 +72,8 @@ export function StickerPickerModal({
 
   useEffect(() => {
     if (!previewTrack) return;
-    try {
-      previewPlayer.play();
-    } catch {}
-    return () => {
-      try { previewPlayer.pause(); } catch {}
-    };
+    try { previewPlayer.play(); } catch {}
+    return () => { try { previewPlayer.pause(); } catch {} };
   }, [previewTrack?.id]);
 
   const abortRef = useRef<AbortController | null>(null);
@@ -110,6 +107,15 @@ export function StickerPickerModal({
     const t = setTimeout(async () => {
       setMusicBusy(true);
       setMusicMsg('');
+      if (musicFilter === 'original') {
+        const list = await fetchFlevoraOriginalAudios(text1);
+        if (!ctrl.signal.aborted) {
+          setOrigTracks(list);
+          if (!list.length) setMusicMsg('No creator original audios found.');
+          setMusicBusy(false);
+        }
+        return;
+      }
       const res = await fetchAudiusTracks(text1, ctrl.signal);
       if (!ctrl.signal.aborted) {
         setTracks(res.tracks);
@@ -120,7 +126,7 @@ export function StickerPickerModal({
       }
     }, 350);
     return () => { clearTimeout(t); ctrl.abort(); };
-  }, [visible, activeType, text1]);
+  }, [visible, activeType, text1, musicFilter]);
 
   const reset = () => {
     try { previewPlayer.pause(); } catch {}
@@ -138,7 +144,7 @@ export function StickerPickerModal({
     reset();
     onClose();
   };
-  const renderBuilder = () => {
+    const renderBuilder = () => {
     if (activeType === 'sticker') {
       const q = text1.trim().toLowerCase();
       const filtered = FLEVORA_STICKERS.filter(
@@ -257,7 +263,8 @@ export function StickerPickerModal({
 
     if (activeType === 'music') {
       const displayTracks =
-        musicFilter === 'recent' ? (prefs?.recentTracks || [])
+        musicFilter === 'original' ? origTracks
+        : musicFilter === 'recent' ? (prefs?.recentTracks || [])
         : musicFilter === 'favorites' ? (prefs?.favTracks || [])
         : tracks;
       const favIds = new Set((prefs?.favTracks || []).map((t) => t.id));
@@ -269,21 +276,21 @@ export function StickerPickerModal({
             placeholder={L.searchMusic}
             placeholderTextColor={c.muted}
             value={text1}
-            onChangeText={(v) => { setText1(v); if (v.trim()) setMusicFilter('trending'); }}
+            onChangeText={(v) => { setText1(v); if (v.trim() && musicFilter !== 'original') setMusicFilter('trending'); }}
           />
-          <View style={{ flexDirection: 'row', gap: 8 }}>
-            {(['trending', 'recent', 'favorites'] as const).map((tab) => (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+            {(['trending', 'original', 'recent', 'favorites'] as const).map((tab) => (
               <TouchableOpacity
                 key={tab}
                 onPress={() => setMusicFilter(tab)}
                 style={[s.chip, { backgroundColor: musicFilter === tab ? BRAND : c.input }]}
               >
                 <Text style={{ color: musicFilter === tab ? BRAND_TEXT : c.text, fontWeight: '800', fontSize: 12 }}>
-                  {tab === 'trending' ? L.trending : tab === 'recent' ? L.recent : L.favorites}
+                  {tab === 'trending' ? L.trending : tab === 'original' ? 'Original Audio' : tab === 'recent' ? L.recent : L.favorites}
                 </Text>
               </TouchableOpacity>
             ))}
-          </View>
+          </ScrollView>
           {previewTrack && (
             <View style={[s.previewBar, { backgroundColor: c.input }]}>
               <View style={{ flex: 1 }}>
@@ -308,9 +315,9 @@ export function StickerPickerModal({
               </TouchableOpacity>
             </View>
           )}
-          {musicBusy && musicFilter === 'trending' ? (
+          {musicBusy && (musicFilter === 'trending' || musicFilter === 'original') ? (
             <ActivityIndicator color={BRAND} style={{ marginVertical: 24 }} />
-          ) : musicMsg && musicFilter === 'trending' ? (
+          ) : musicMsg && (musicFilter === 'trending' || musicFilter === 'original') ? (
             <Text style={{ color: c.muted, textAlign: 'center', marginVertical: 20, fontSize: 13 }}>{musicMsg}</Text>
           ) : (
             <ScrollView style={{ maxHeight: 230 }}>
@@ -339,7 +346,9 @@ export function StickerPickerModal({
                       )}
                       <View style={{ flex: 1 }}>
                         <Text style={{ color: c.text, fontWeight: '800', fontSize: 13 }} numberOfLines={1}>{tr.title}</Text>
-                        <Text style={{ color: c.muted, fontSize: 11 }} numberOfLines={1}>{tr.artist} • Audius</Text>
+                        <Text style={{ color: c.muted, fontSize: 11 }} numberOfLines={1}>
+                          {tr.artist} • {tr.provider === 'flevora_original' ? 'Flevora Original' : 'Audius'}
+                        </Text>
                       </View>
                       <Ionicons name={isPrev ? 'pause-circle' : 'play-circle-outline'} size={24} color={BRAND} />
                     </TouchableOpacity>
@@ -351,7 +360,9 @@ export function StickerPickerModal({
               })}
             </ScrollView>
           )}
-          <Text style={{ color: c.muted, fontSize: 10, fontWeight: '700', textAlign: 'right' }}>Free Open Catalog via Audius</Text>
+          <Text style={{ color: c.muted, fontSize: 10, fontWeight: '700', textAlign: 'right' }}>
+            {musicFilter === 'original' ? 'Creator Original Audios' : 'Free Open Catalog via Audius'}
+          </Text>
         </View>
       );
     }
@@ -553,7 +564,9 @@ export function StoryStickerOverlay({
         )}
         <View style={{ flex: 1 }}>
           <Text style={{ color: '#111', fontWeight: '800', fontSize: 13 }} numberOfLines={1}>{sticker.data.title}</Text>
-          <Text style={{ color: '#4B5563', fontSize: 11 }} numberOfLines={1}>{sticker.data.artist} • Audius</Text>
+          <Text style={{ color: '#4B5563', fontSize: 11 }} numberOfLines={1}>
+            {sticker.data.artist} • {sticker.data.provider === 'flevora_original' ? 'Original' : 'Audius'}
+          </Text>
         </View>
         <Ionicons name="volume-high" size={16} color="#111" />
       </TouchableOpacity>
