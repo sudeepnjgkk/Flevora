@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View, Text, FlatList, TouchableOpacity, Image, Alert,
+  View, Text, FlatList, TouchableOpacity, Pressable, Image, Alert,
   StyleSheet, Dimensions, ActivityIndicator, AppState, Share,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -24,24 +24,31 @@ import {
   canViewReelExtended, rankReelsForYou, recordDeduplicatedReelView, REEL_FILTERS,
 } from '../constants/reelsSystem';
 import { BRAND, NEON } from '../constants/theme';
-import { AnimatedLikeButton, DoubleTapHeartOverlay } from '../constants/LikeComponents';
+import { useLang } from '../constants/i18n';
+import { AnimatedLikeButton } from '../constants/LikeComponents';
 import { formatLikeCount, togglePostLike } from '../constants/likeSystem';
 import { SaveButton, SaveCollectionSheet } from '../constants/SaveModals';
 import { toggleSavePost } from '../constants/saveSystem';
+import {
+  getOptimizedVideoUrl, getVideoPosterUrl, resolveVideoPolicy,
+  trackVideoPreloadState, videoT,
+} from '../constants/videoPreloadSystem';
 
 const H = Dimensions.get('window').height - 56;
 
 function ReelItem({
-  item, active, focused, appActive, me, owner, autoScroll, onToggleAutoScroll, onNextReel,
+  item, active, isNext, focused, appActive, autoplayAllowed, preferLite, lowerQualityPreviews,
+  tapToPlayLabel, videoFailedLabel, retryLabel, me, owner, autoScroll, onToggleAutoScroll, onNextReel,
   onComment, onShare, onLikes, onRepostToast, onSaveSheet, onOpenMoreModal, onInterested,
   onHideCreator, onArchiveReel, onDeleteReel,
 }: any) {
   const router = useRouter();
   const uid = auth.currentUser?.uid || '';
   const [paused, setPaused] = useState(false);
+  const [manualStarted, setManualStarted] = useState(false);
   const [muted, setMuted] = useState(false);
   const [screenLocked, setScreenLocked] = useState(false);
-  const [buffering, setBuffering] = useState(true);
+  const [buffering, setBuffering] = useState(false);
   const [videoErr, setVideoErr] = useState(false);
   const [progressRatio, setProgressRatio] = useState(0);
 
@@ -58,21 +65,39 @@ function ReelItem({
   const baseSpeed = item.playbackSpeed || 1;
   const [speed, setSpeed] = useState(baseSpeed);
   const [hold2x, setHold2x] = useState(false);
+  const [heartPop, setHeartPop] = useState(false);
 
+  const lastTap = useRef(0);
+  const tapTimer = useRef<any>(null);
   const holdTimer = useRef<any>(null);
   const holdingRef = useRef(false);
   const viewedRef = useRef(false);
+  const likeBusyRef = useRef(false);
 
-  const mediaUri = item.mediaUrl || (Array.isArray(item.media) ? item.media[0] : '') || '';
-  const player = useVideoPlayer(mediaUri, (p) => {
+  const rawMediaUri = item.mediaUrl || (Array.isArray(item.media) ? item.media[0] : '') || '';
+  const mediaUri = useMemo(() => getOptimizedVideoUrl(rawMediaUri, preferLite), [rawMediaUri, preferLite]);
+  const posterUri = useMemo(() => getVideoPosterUrl(item, lowerQualityPreviews), [item, lowerQualityPreviews]);
+
+  const shouldMountPlayer = Boolean(
+    mediaUri && focused && appActive && ((active && (autoplayAllowed || manualStarted)) || (isNext && autoplayAllowed))
+  );
+
+  const player = useVideoPlayer(shouldMountPlayer ? mediaUri : '', (p) => {
     p.loop = !autoScroll;
     p.preservesPitch = true;
     p.timeUpdateEventInterval = 0.5;
+    p.muted = active ? muted : true;
   });
 
   useEffect(() => {
-    setLiked(Array.isArray(item.likes) && item.likes.includes(uid));
-    setLikeCount(Array.isArray(item.likes) ? item.likes.length : 0);
+    if (!active) setManualStarted(false);
+  }, [active]);
+
+  useEffect(() => {
+    if (!likeBusyRef.current) {
+      setLiked(Array.isArray(item.likes) && item.likes.includes(uid));
+      setLikeCount(Array.isArray(item.likes) ? item.likes.length : 0);
+    }
     setReposted(Array.isArray(item.reposts) && item.reposts.includes(uid));
     setRepostCount(Array.isArray(item.reposts) ? item.reposts.length : 0);
   }, [item.likes, item.reposts, uid]);
@@ -82,11 +107,16 @@ function ReelItem({
   }, [me?.savedPosts, item.id]);
 
   useEffect(() => {
-    if (typeof player?.addListener !== 'function') return;
+    if (!shouldMountPlayer || typeof player?.addListener !== 'function') return;
     const s1 = player.addListener('statusChange', ({ status }) => {
       setBuffering(status === 'loading');
       setVideoErr(status === 'error');
-      if (status === 'error') { setHold2x(false); setSpeed(baseSpeed); }
+      if (status === 'readyToPlay') trackVideoPreloadState(rawMediaUri, active ? 'playing' : 'ready');
+      else if (status === 'error') {
+        trackVideoPreloadState(rawMediaUri, 'failed');
+        setHold2x(false);
+        setSpeed(baseSpeed);
+      }
     });
     const s2 = player.addListener('timeUpdate', ({ currentTime }) => {
       const dur = player.duration || item.duration || 1;
@@ -97,7 +127,7 @@ function ReelItem({
       }
     });
     return () => { s1?.remove?.(); s2?.remove?.(); };
-  }, [player, active, focused, appActive, item.id, item.uid, item.duration, uid, baseSpeed]);
+  }, [player, shouldMountPlayer, active, focused, appActive, item.id, item.uid, item.duration, uid, baseSpeed, rawMediaUri]);
 
   useEffect(() => {
     if (!active || !focused || !appActive || paused) {
@@ -109,20 +139,28 @@ function ReelItem({
     }
   }, [active, focused, appActive, paused, baseSpeed]);
 
-  useEffect(() => { if (player) player.loop = !autoScroll; }, [autoScroll, player]);
-  useEffect(() => { if (player) player.playbackRate = hold2x ? 2 : speed; }, [speed, hold2x, player]);
-  useEffect(() => { if (player) player.muted = muted; }, [muted, player]);
+  useEffect(() => { if (shouldMountPlayer && player) player.loop = !autoScroll; }, [shouldMountPlayer, autoScroll, player]);
+  useEffect(() => { if (shouldMountPlayer && player) player.playbackRate = hold2x ? 2 : speed; }, [shouldMountPlayer, speed, hold2x, player]);
+  useEffect(() => { if (shouldMountPlayer && player) player.muted = active ? muted : true; }, [shouldMountPlayer, active, muted, player]);
   useEffect(() => {
-    if (!autoScroll || !active || !focused || typeof player?.addListener !== 'function') return;
+    if (!shouldMountPlayer || !autoScroll || !active || !focused || typeof player?.addListener !== 'function') return;
     const sub = player.addListener('playToEnd', () => onNextReel?.());
     return () => sub?.remove?.();
-  }, [autoScroll, active, focused, player]);
+  }, [shouldMountPlayer, autoScroll, active, focused, player]);
 
   useEffect(() => {
-    if (!player) return;
-    if (focused && appActive && active && !paused) player.play();
-    else player.pause();
-  }, [focused, appActive, active, paused, player]);
+    if (!shouldMountPlayer || !player) return;
+    if (focused && appActive && active && !paused && (autoplayAllowed || manualStarted)) {
+      trackVideoPreloadState(rawMediaUri, 'playing');
+      player.muted = muted;
+      player.play();
+    } else {
+      if (isNext && autoplayAllowed) trackVideoPreloadState(rawMediaUri, 'preloading');
+      else trackVideoPreloadState(rawMediaUri, 'paused');
+      player.muted = true;
+      player.pause();
+    }
+  }, [shouldMountPlayer, focused, appActive, active, isNext, paused, muted, autoplayAllowed, manualStarted, player, rawMediaUri]);
 
   const isOwner = !!uid && item.uid === uid;
   const following = Array.isArray(me?.following) && me.following.includes(item.uid);
@@ -133,27 +171,39 @@ function ReelItem({
   const audioMeta = typeof getAudioMeta === 'function' ? getAudioMeta(item, owner) : { title: 'Original Audio', artist: owner?.username || 'creator' };
   const filterPreset = Array.isArray(REEL_FILTERS) ? REEL_FILTERS.find((f) => f.name === item.filter) : undefined;
 
-  const triggerLike = (forceLike = false) => {
-    if (screenLocked) return;
-    const prevLiked = liked;
+  const triggerLike = async (forceLike = false) => {
+    if (screenLocked || likeBusyRef.current) return;
+    if (forceLike) { setHeartPop(true); setTimeout(() => setHeartPop(false), 650); }
     const prevCount = likeCount;
-    togglePostLike({
+    likeBusyRef.current = true;
+    await togglePostLike({
       post: item,
       myUid: uid,
       me,
       targetUser: owner,
       forceLike,
-      currentLiked: prevLiked,
-      onOptimistic: (nextLiked) => {
-        if (nextLiked === prevLiked) return;
-        setLiked(nextLiked);
-        setLikeCount(Math.max(0, prevCount + (nextLiked ? 1 : -1)));
-      },
-      onRollback: (wasLiked) => {
-        setLiked(wasLiked);
-        setLikeCount(prevCount);
-      },
+      onOptimistic: (nextLiked) => { setLiked(nextLiked); setLikeCount(Math.max(0, prevCount + (nextLiked ? 1 : -1))); },
+      onRollback: (wasLiked) => { setLiked(wasLiked); setLikeCount(prevCount); },
     });
+    likeBusyRef.current = false;
+  };
+
+  const handleCenterPress = () => {
+    if (screenLocked) return;
+    if (!autoplayAllowed && !manualStarted) {
+      setManualStarted(true);
+      setPaused(false);
+      return;
+    }
+    const now = Date.now();
+    if (now - lastTap.current < 280) {
+      if (tapTimer.current) clearTimeout(tapTimer.current);
+      lastTap.current = 0;
+      triggerLike(true);
+    } else {
+      lastTap.current = now;
+      tapTimer.current = setTimeout(() => setPaused((p) => !p), 270);
+    }
   };
 
   const onHold2xStart = () => {
@@ -211,18 +261,14 @@ function ReelItem({
   };
     return (
     <View style={s.reel}>
-      <DoubleTapHeartOverlay
-        style={StyleSheet.absoluteFill}
-        disabled={screenLocked}
-        onSingleTap={() => setPaused((p) => !p)}
-        onDoubleTap={() => triggerLike(true)}
-        onLongPress={() => setOptOpen(true)}
-      >
+      {!!posterUri && <Image source={{ uri: posterUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
+      {shouldMountPlayer && (
         <VideoView player={player} style={StyleSheet.absoluteFill} surfaceType="textureView" nativeControls={false} contentFit="cover" />
-        {!!filterPreset && filterPreset.opacity > 0 && (
-          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity }]} />
-        )}
-      </DoubleTapHeartOverlay>
+      )}
+      {!!filterPreset && filterPreset.opacity > 0 && (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity }]} />
+      )}
+      <Pressable onPress={handleCenterPress} onLongPress={() => !screenLocked && setOptOpen(true)} delayLongPress={450} style={[StyleSheet.absoluteFill, { zIndex: 1 }]} />
 
       {!screenLocked && (
         <>
@@ -231,17 +277,25 @@ function ReelItem({
         </>
       )}
 
-      {buffering && !videoErr && <ActivityIndicator size="large" color={BRAND} style={s.centerIcon} />}
+      {!autoplayAllowed && !manualStarted && active && !videoErr && (
+        <TouchableOpacity onPress={() => { setManualStarted(true); setPaused(false); }} style={[s.centerIcon, s.dataSaverPill]} activeOpacity={0.85}>
+          <Ionicons name="play" size={20} color="#fff" />
+          <Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>{tapToPlayLabel}</Text>
+        </TouchableOpacity>
+      )}
+
+      {buffering && !videoErr && active && <ActivityIndicator size="large" color={BRAND} style={s.centerIcon} />}
       {videoErr && (
         <View style={[s.centerIcon, { alignItems: 'center', backgroundColor: 'rgba(0,0,0,0.75)', padding: 16, borderRadius: 14 }]}>
           <Ionicons name="alert-circle-outline" size={34} color="#EF4444" />
-          <Text style={{ color: '#fff', fontWeight: '700', marginTop: 6 }}>Video failed to load</Text>
-          <TouchableOpacity onPress={() => { setVideoErr(false); setBuffering(true); player.replace(mediaUri); }} style={{ marginTop: 8, backgroundColor: BRAND, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 8 }}>
-            <Text style={{ color: '#111', fontWeight: '800' }}>Retry</Text>
+          <Text style={{ color: '#fff', fontWeight: '700', marginTop: 6 }}>{videoFailedLabel}</Text>
+          <TouchableOpacity onPress={() => { setVideoErr(false); setBuffering(true); setManualStarted(true); try { player.replace(mediaUri); } catch {} }} style={{ marginTop: 8, backgroundColor: BRAND, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 8 }}>
+            <Text style={{ color: '#111', fontWeight: '800' }}>{retryLabel}</Text>
           </TouchableOpacity>
         </View>
       )}
-      {paused && !videoErr && <Ionicons name="play" size={56} color="rgba(255,255,255,0.85)" style={s.centerIcon} pointerEvents="none" />}
+      {paused && !videoErr && (autoplayAllowed || manualStarted) && <Ionicons name="play" size={56} color="rgba(255,255,255,0.85)" style={s.centerIcon} pointerEvents="none" />}
+      {heartPop && <Ionicons name="heart" size={86} color="#EF4444" style={s.centerIcon} pointerEvents="none" />}
       {hold2x && (
         <View style={s.hintPill} pointerEvents="none">
           <Text style={{ color: BRAND, fontWeight: '800', fontSize: 13 }}>2x Speed</Text>
@@ -347,6 +401,8 @@ function ReelItem({
 
 export default function ReelsScreen() {
   const { startId } = useLocalSearchParams<{ startId?: string }>();
+  const { lang } = useLang();
+  const VL = videoT(lang);
   const uid = auth.currentUser?.uid || '';
   const listRef = useRef<FlatList>(null);
   const [focused, setFocused] = useState(true);
@@ -399,6 +455,12 @@ export default function ReelsScreen() {
     return filtered;
   }, [reels, usersMap, me, uid, feedTab, startId]);
 
+  const policy = resolveVideoPolicy(me, false);
+  const activeIdx = shownReels.findIndex((r) => r.id === activeId);
+  const nextReelId = policy.preloadWindow > 0 && activeIdx >= 0 && activeIdx + 1 < shownReels.length
+    ? shownReels[activeIdx + 1].id
+    : '';
+
   const goNext = (curId: string) => {
     const idx = shownReels.findIndex((r) => r.id === curId);
     if (idx >= 0 && idx + 1 < shownReels.length) listRef.current?.scrollToIndex({ index: idx + 1, animated: true });
@@ -406,7 +468,10 @@ export default function ReelsScreen() {
   const showRepostToast = (rid: string) => { setToastReelId(rid); if (timerRef.current) clearTimeout(timerRef.current); timerRef.current = setTimeout(() => setToastReelId(null), 4000); };
   const undoRepost = async () => { if (!uid || !toastReelId) return; const r = toastReelId; setToastReelId(null); await updateDoc(doc(db, 'posts', r), { reposts: arrayRemove(uid), [`repostThoughts.${uid}`]: deleteField() }).catch(() => {}); };
   const onView = useRef(({ viewableItems }: any) => { if (viewableItems[0]?.item?.id) setActiveId(viewableItems[0].item.id); }).current;
-  const openCommentSafe = useCallback((reel: any) => { setCommentPost((prev: any) => (prev?.id === reel.id ? prev : reel)); }, []);
+
+  const openCommentSafe = useCallback((reel: any) => {
+    setCommentPost((prev: any) => (prev?.id === reel.id ? prev : reel));
+  }, []);
 
   const handleInterested = async (reel: any) => {
     try {
@@ -452,17 +517,47 @@ export default function ReelsScreen() {
           </TouchableOpacity>
         ))}
       </View>
-      <FlatList ref={listRef} data={shownReels} pagingEnabled windowSize={3} maxToRenderPerBatch={2} showsVerticalScrollIndicator={false} keyExtractor={(i) => i.id} onViewableItemsChanged={onView} viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}
+      <FlatList
+        ref={listRef}
+        data={shownReels}
+        pagingEnabled
+        windowSize={3}
+        maxToRenderPerBatch={2}
+        initialNumToRender={2}
+        removeClippedSubviews
+        getItemLayout={(_, index) => ({ length: H, offset: H * index, index })}
+        showsVerticalScrollIndicator={false}
+        keyExtractor={(i) => i.id}
+        onViewableItemsChanged={onView}
+        viewabilityConfig={{ itemVisiblePercentThreshold: 60 }}
         renderItem={({ item }) => (
           <ReelItem
-            item={item} active={item.id === activeId} focused={focused} appActive={appActive}
-            me={me} owner={usersMap[item.uid]} autoScroll={autoScroll}
-            onToggleAutoScroll={() => setAutoScroll((v) => !v)} onNextReel={() => goNext(item.id)}
-            onComment={() => openCommentSafe(item)} onShare={() => setShareReel(item)} onLikes={() => setLikesPost(item)}
-            onRepostToast={showRepostToast} onSaveSheet={() => setSaveTarget(item)}
+            item={item}
+            active={item.id === activeId}
+            isNext={item.id === nextReelId}
+            focused={focused}
+            appActive={appActive}
+            autoplayAllowed={policy.autoplayAllowed}
+            preferLite={policy.preferLiteQuality}
+            lowerQualityPreviews={policy.lowerQualityPreviews}
+            tapToPlayLabel={VL.tapToPlay}
+            videoFailedLabel={VL.videoFailed}
+            retryLabel={VL.retry}
+            me={me}
+            owner={usersMap[item.uid]}
+            autoScroll={autoScroll}
+            onToggleAutoScroll={() => setAutoScroll((v) => !v)}
+            onNextReel={() => goNext(item.id)}
+            onComment={() => openCommentSafe(item)}
+            onShare={() => setShareReel(item)}
+            onLikes={() => setLikesPost(item)}
+            onRepostToast={showRepostToast}
+            onSaveSheet={() => setSaveTarget(item)}
             onOpenMoreModal={(type: string, reel: any) => setMoreModal({ type, reel })}
-            onInterested={handleInterested} onHideCreator={handleHideCreator}
-            onArchiveReel={handleArchiveReel} onDeleteReel={handleDeleteReel}
+            onInterested={handleInterested}
+            onHideCreator={handleHideCreator}
+            onArchiveReel={handleArchiveReel}
+            onDeleteReel={handleDeleteReel}
           />
         )}
         ListEmptyComponent={<View style={s.empty}><Ionicons name="videocam-outline" size={48} color="#666" /><Text style={{ color: '#888', marginTop: 10 }}>No reels yet</Text></View>}
@@ -495,6 +590,7 @@ const s = StyleSheet.create({
   reel: { height: H, backgroundColor: '#000', justifyContent: 'flex-end' },
   edgeZone: { position: 'absolute', top: 96, bottom: 170, width: 68, zIndex: 12 },
   centerIcon: { position: 'absolute', alignSelf: 'center', top: '44%', zIndex: 15 },
+  dataSaverPill: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(0,0,0,0.72)', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 24 },
   lockBtn: { position: 'absolute', top: 48, left: 14, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(0,0,0,0.5)', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 18, zIndex: 45 },
   muteBtn: { position: 'absolute', top: 48, right: 14, backgroundColor: 'rgba(0,0,0,0.45)', padding: 8, borderRadius: 18, zIndex: 40 },
   hintPill: { position: 'absolute', top: 92, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.75)', paddingHorizontal: 14, paddingVertical: 6, borderRadius: 18, zIndex: 45 },
