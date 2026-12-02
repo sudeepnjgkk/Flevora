@@ -5,8 +5,9 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { VideoView, useVideoPlayer } from 'expo-video';
+import { useAudioPlayer } from 'expo-audio';
 import { useRouter } from 'expo-router';
-import { doc, getDoc, updateDoc, deleteDoc, addDoc, setDoc, collection, onSnapshot, arrayUnion, arrayRemove, serverTimestamp } from 'firebase/firestore';
+import { doc, updateDoc, deleteDoc, addDoc, setDoc, collection, onSnapshot, arrayUnion, arrayRemove, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../config';
 import { BRAND, BRAND_TEXT } from './theme';
 import { useLang } from './i18n';
@@ -17,11 +18,6 @@ import { StoryCreatorModal } from './StoryCreatorModal';
 import { HighlightPickerModal, MentionModal, StoryMoreModal, StorySettingsModal } from './MyStoryModals';
 import { StoryActivityModal } from './StoryActivityModal';
 import { StoryStickerOverlay } from './StoryStickers';
-import { AnimatedLikeButton } from './LikeComponents';
-import { toggleStoryLike } from './likeSystem';
-import { SharedPostStoryCard } from './SharedPostStoryCard';
-import { canViewPost } from './searchHelpers';
-import { ExplorePostModal } from './ExplorePostModal';
 
 const EMOJIS = ['😂', '😮', '😍', '😢', '👏', '🔥'];
 
@@ -51,16 +47,11 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
   const [flyEmoji, setFlyEmoji] = useState('');
   const flyY = useRef(new Animated.Value(0)).current;
 
-  const [sharedUnavailable, setSharedUnavailable] = useState(false);
-  const [liveSharedPost, setLiveSharedPost] = useState<any | null>(null);
-  const [liveSharedAuthor, setLiveSharedAuthor] = useState<any | null>(null);
-  const [openOriginalPost, setOpenOriginalPost] = useState<any | null>(null);
-
   const story = stories?.[idx] || stories?.[0];
   const meData = me || allUsers.find((u) => u.id === uid);
   const owner = allUsers.find((u) => u.id === story?.uid);
   const isOwn = story?.uid === uid;
-  const [storyLiked, setStoryLiked] = useState((story?.likes || []).includes(uid));
+  const musicData = story?.musicTrack || (Array.isArray(story?.stickers) ? story.stickers.find((st: any) => st.type === 'music')?.data : null);
 
   const player = useVideoPlayer(visible && story?.mediaType === 'video' ? story.mediaUrl : '', (p) => {
     p.loop = true;
@@ -68,12 +59,29 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
     if (visible && story?.mediaType === 'video') p.play();
   });
 
-  useEffect(() => { setStoryLiked((story?.likes || []).includes(uid)); }, [story?.id, story?.likes, uid]);
+  const musicPlayer = useAudioPlayer(visible && musicData?.streamUrl ? musicData.streamUrl : '');
+
   useEffect(() => { player.muted = muted; }, [muted, player]);
   useEffect(() => {
-    if (!visible || story?.mediaType !== 'video' || paused || showMore || showActivity || showComments || !!openOriginalPost) player.pause();
+    if (!visible || story?.mediaType !== 'video' || paused || showMore || showActivity || showComments) player.pause();
     else player.play();
-  }, [visible, story?.id, paused, showMore, showActivity, showComments, openOriginalPost]);
+  }, [visible, story?.id, paused, showMore, showActivity, showComments]);
+
+  useEffect(() => {
+    const blocked = !visible || !musicData?.streamUrl || paused || muted || showMore || showActivity || showComments || showShare || showHL || showMention || showSettings || showNew;
+    if (blocked) {
+      try { musicPlayer.pause(); } catch {}
+      return;
+    }
+    try {
+      musicPlayer.loop = true;
+      if (musicData.startSec) { try { musicPlayer.seekTo(musicData.startSec); } catch {} }
+      musicPlayer.play();
+    } catch {}
+    return () => {
+      try { musicPlayer.pause(); } catch {}
+    };
+  }, [visible, story?.id, musicData?.streamUrl, paused, muted, showMore, showActivity, showComments, showShare, showHL, showMention, showSettings, showNew]);
 
   useEffect(() => {
     if (!visible) return;
@@ -86,44 +94,18 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
     if (!visible || !story?.id || !uid) return;
     if (!isOwn && (story.closeFriendsOnly || story.audience === 'Close Friends')) {
       checkIsInCloseFriends(story.uid, uid).then((allowed) => {
-        if (!allowed) { Alert.alert('Story Unavailable', 'You no longer have access to this Close Friends story.'); onClose(); }
+        if (!allowed) {
+          Alert.alert('Story Unavailable', 'You no longer have access to this Close Friends story.');
+          onClose();
+        }
       });
     }
     onMarkSeen?.(story.id);
     if (!isOwn) updateDoc(doc(db, 'stories', story.id), { viewers: arrayUnion(uid) }).catch(() => {});
   }, [visible, story?.id, story?.uid, story?.closeFriendsOnly, story?.audience, uid, isOwn]);
 
-  // Live privacy & availability check for Shared Post/Reel preview
   useEffect(() => {
-    setSharedUnavailable(false);
-    setLiveSharedPost(null);
-    setLiveSharedAuthor(null);
-    if (!visible || !story?.sharedPost?.id) return;
-    let active = true;
-    (async () => {
-      try {
-        const pSnap = await getDoc(doc(db, 'posts', story.sharedPost.id));
-        if (!active) return;
-        if (!pSnap.exists()) { setSharedUnavailable(true); return; }
-        const pData: any = { id: pSnap.id, ...pSnap.data() };
-        const aSnap = await getDoc(doc(db, 'users', pData.uid));
-        const aData = aSnap.exists() ? { id: aSnap.id, ...aSnap.data() } : null;
-        if (!active) return;
-        if (!canViewPost(pData, aData, meData, uid) || pData.allowReshare === false) {
-          setSharedUnavailable(true);
-          return;
-        }
-        setLiveSharedPost(pData);
-        setLiveSharedAuthor(aData);
-      } catch {
-        if (active) setSharedUnavailable(true);
-      }
-    })();
-    return () => { active = false; };
-  }, [visible, story?.id, story?.sharedPost?.id, uid]);
-
-  useEffect(() => {
-    if (!visible || !story || paused || showMore || showActivity || showComments || showShare || showHL || showMention || showSettings || showNew || !!openOriginalPost) return;
+    if (!visible || !story || paused || showMore || showActivity || showComments || showShare || showHL || showMention || showSettings || showNew) return;
     setProgress(0);
     const step = story.mediaType === 'video' ? 1 : 2;
     const timer = setInterval(() => {
@@ -137,12 +119,13 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
       });
     }, 100);
     return () => clearInterval(timer);
-  }, [visible, idx, story?.id, paused, showMore, showActivity, showComments, showShare, showHL, showMention, showSettings, showNew, openOriginalPost]);
-    if (!visible || !story) return null;
+  }, [visible, idx, story?.id, paused, showMore, showActivity, showComments, showShare, showHL, showMention, showSettings, showNew]);
+
+  if (!visible || !story) return null;
+  const liked = (story.likes || []).includes(uid);
   const replyPolicy = owner?.storySettings?.replies || 'Everyone';
   const canReply = replyPolicy === 'Everyone' || (replyPolicy === 'People you follow' && Array.isArray(owner?.following) && owner.following.includes(uid));
   const ownerMuted = Array.isArray(meData?.mutedStories) && meData.mutedStories.includes(story.uid);
-
   const sendDmReply = async (txt: string, isEmoji = false) => {
     if (!txt.trim() || !uid || !canReply) return;
     if (isEmoji) {
@@ -193,22 +176,6 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
     }
   };
 
-  const handleOpenSharedOriginal = () => {
-    if (sharedUnavailable || !story?.sharedPost?.id) {
-      return Alert.alert('Unavailable', L.contentUnavailable);
-    }
-    const sp = story.sharedPost;
-    if (sp.isReel || sp.mediaType === 'video' || liveSharedPost?.mediaType === 'video') {
-      onClose();
-      router.push(`/reels?startId=${sp.id}` as any);
-    } else {
-      setOpenOriginalPost(liveSharedPost || {
-        id: sp.id, uid: sp.uid, username: sp.username, mediaUrl: sp.thumbUrl,
-        mediaType: sp.mediaType || 'image', caption: sp.caption || '',
-      });
-    }
-  };
-
   const vPics = allUsers.filter((u) => (story.viewers || []).includes(u.id)).slice(0, 3);
   const ownerDp = owner?.photoUrl || owner?.avatar || story.userPhoto || '';
 
@@ -219,8 +186,6 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
           <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="cover" nativeControls={false} surfaceType="textureView" />
         ) : story.mediaType === 'text' ? (
           <View style={s.textCenter}><Text style={s.textStory}>{story.textStory}</Text></View>
-        ) : story.mediaType === 'shared_post' || story.sharedPost ? (
-          <View style={[StyleSheet.absoluteFill, { backgroundColor: story.bgColor || '#111827' }]} />
         ) : (
           <Image source={{ uri: story.mediaUrl }} style={StyleSheet.absoluteFill} resizeMode="cover" />
         )}
@@ -234,9 +199,9 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
         </View>
 
         <View style={s.hdr}>
-          <TouchableOpacity onPress={() => { onClose(); router.push(`/user/${story.uid}` as any); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+          <TouchableOpacity onPress={() => { onClose(); router.push(`/user/${story.uid}` as any); }} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
             {ownerDp ? <Image source={{ uri: ownerDp }} style={s.av} /> : <View style={[s.av, s.ph]}><Ionicons name="person" size={16} color="#fff" /></View>}
-            <View>
+            <View style={{ flex: 1 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
                 <Text style={s.hdrName}>{owner?.username || story.username}</Text>
                 {(owner?.verified || owner?.isVerified) && <Ionicons name="checkmark-circle" size={14} color={BRAND} />}
@@ -244,10 +209,13 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
                   <View style={s.cfPill}><Text style={{ color: '#fff', fontSize: 10, fontWeight: '800' }}>★ CF</Text></View>
                 )}
               </View>
+              {!!musicData?.title && (
+                <Text style={s.musicSub} numberOfLines={1}>♪ {musicData.title} • {musicData.artist}</Text>
+              )}
             </View>
           </TouchableOpacity>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 12 }}>
-            {story.mediaType === 'video' && (
+            {(story.mediaType === 'video' || !!musicData?.streamUrl) && (
               <TouchableOpacity onPress={() => setMuted((m) => !m)}><Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={22} color="#fff" /></TouchableOpacity>
             )}
             {!isOwn && (
@@ -261,22 +229,6 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
           <Pressable style={{ flex: 1 }} onLongPress={() => setPaused(true)} onPressOut={() => setPaused(false)} onPress={() => idx > 0 && setIdx(idx - 1)} />
           <Pressable style={{ flex: 1 }} onLongPress={() => setPaused(true)} onPressOut={() => setPaused(false)} onPress={() => (idx < stories.length - 1 ? setIdx(idx + 1) : onClose())} />
         </View>
-
-        {!!story.sharedPost && (
-          <View
-            pointerEvents="box-none"
-            style={[
-              s.sharedCenter,
-              story.sharedPos ? { transform: [{ translateX: story.sharedPos.x || 0 }, { translateY: story.sharedPos.y || 0 }] } : null,
-            ]}
-          >
-            <SharedPostStoryCard
-              sharedPost={story.sharedPost}
-              unavailable={sharedUnavailable}
-              onPress={handleOpenSharedOriginal}
-            />
-          </View>
-        )}
 
         {Array.isArray(story.stickers) && story.stickers.map((st: any) => (
           <View key={st.id} style={{ position: 'absolute', top: st.y || 180, left: st.x || 40, zIndex: 25 }}>
@@ -310,12 +262,7 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
                 <View style={s.emoRow}>{EMOJIS.map((e) => <TouchableOpacity key={e} onPress={() => sendDmReply(e, true)}><Text style={{ fontSize: 24 }}>{e}</Text></TouchableOpacity>)}</View>
                 <View style={s.othBar}>
                   <TextInput value={reply} onChangeText={setReply} onSubmitEditing={() => sendDmReply(reply)} placeholder="Send message" placeholderTextColor="#E5E7EB" style={s.msgInp} />
-                  <AnimatedLikeButton
-                    liked={storyLiked}
-                    size={26}
-                    inactiveColor="#fff"
-                    onPress={() => toggleStoryLike({ story, myUid: uid, me: meData, currentLiked: storyLiked, onOptimistic: setStoryLiked, onRollback: setStoryLiked })}
-                  />
+                  <TouchableOpacity onPress={() => updateDoc(doc(db, 'stories', story.id), { likes: liked ? arrayRemove(uid) : arrayUnion(uid) })}><Ionicons name={liked ? 'heart' : 'heart-outline'} size={26} color={liked ? '#EF4444' : '#fff'} /></TouchableOpacity>
                   <TouchableOpacity onPress={() => setShowComments(true)}><Ionicons name="chatbubble-outline" size={24} color="#fff" /></TouchableOpacity>
                   <TouchableOpacity onPress={() => setShowShare(true)}><Ionicons name="paper-plane-outline" size={24} color="#fff" /></TouchableOpacity>
                 </View>
@@ -341,14 +288,6 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
         <StorySettingsModal visible={showSettings} onClose={() => setShowSettings(false)} uid={uid} me={meData} />
         <StoryActivityModal visible={showActivity} onClose={() => setShowActivity(false)} story={story} allUsers={allUsers} allStories={stories} onOpenSettings={() => { setShowActivity(false); setShowSettings(true); }} onDelete={() => handleMore('delete')} onNewStory={() => setShowNew(true)} onDmUser={() => setShowShare(true)} />
         <StoryCreatorModal visible={showNew} onClose={() => { setShowNew(false); setAddYoursPrompt(undefined); }} uid={uid} user={meData} me={meData} initialAddYoursPrompt={addYoursPrompt} />
-        <ExplorePostModal
-          post={openOriginalPost}
-          author={liveSharedAuthor}
-          me={meData}
-          onClose={() => setOpenOriginalPost(null)}
-          onPressTag={(tag) => { setOpenOriginalPost(null); onClose(); router.navigate({ pathname: '/explore', params: { q: tag } } as any); }}
-          onPressPlace={(place) => { setOpenOriginalPost(null); onClose(); router.navigate({ pathname: '/explore', params: { q: place } } as any); }}
-        />
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -361,11 +300,11 @@ const s = StyleSheet.create({
   segFill: { height: '100%', backgroundColor: '#fff' },
   hdr: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingTop: 10, paddingBottom: 12, paddingHorizontal: 16, zIndex: 10 },
   hdrName: { color: '#fff', fontWeight: '700', textShadowColor: 'rgba(0,0,0,0.7)', textShadowRadius: 4 },
+  musicSub: { color: '#E5E7EB', fontSize: 11, fontWeight: '600', textShadowColor: 'rgba(0,0,0,0.7)', textShadowRadius: 3 },
   cfPill: { backgroundColor: '#10B981', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 8 },
   av: { width: 34, height: 34, borderRadius: 17 }, ph: { backgroundColor: BRAND, alignItems: 'center', justifyContent: 'center' },
   textCenter: { ...StyleSheet.absoluteFillObject, justifyContent: 'center', alignItems: 'center', padding: 24 },
   textStory: { color: '#fff', fontSize: 26, fontWeight: '800', textAlign: 'center' },
-  sharedCenter: { position: 'absolute', top: '22%', alignSelf: 'center', zIndex: 24 },
   txtOverlay: { position: 'absolute', bottom: 160, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.55)', paddingHorizontal: 14, paddingVertical: 6, borderRadius: 10 },
   fly: { position: 'absolute', bottom: 110, alignSelf: 'center', fontSize: 44, zIndex: 30 },
   botScrim: { backgroundColor: 'rgba(0,0,0,0.52)', paddingTop: 12, paddingBottom: 22, paddingHorizontal: 14 },
@@ -380,4 +319,4 @@ const s = StyleSheet.create({
   cSheet: { backgroundColor: '#fff', height: '55%', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16 },
   cInp: { flex: 1, backgroundColor: '#F3F4F6', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
 });
-          
+                                                                                                                                                                  
