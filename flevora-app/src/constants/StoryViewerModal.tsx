@@ -245,7 +245,21 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
                 <View style={s.emoRow}>{EMOJIS.map((e) => <TouchableOpacity key={e} onPress={() => sendDmReply(e, true)}><Text style={{ fontSize: 24 }}>{e}</Text></TouchableOpacity>)}</View>
                 <View style={s.othBar}>
                   <TextInput value={reply} onChangeText={setReply} onSubmitEditing={() => sendDmReply(reply)} placeholder="Send message" placeholderTextColor="#E5E7EB" style={s.msgInp} />
-                  <TouchableOpacity onPress={() => updateDoc(doc(db, 'stories', story.id), { likes: liked ? arrayRemove(uid) : arrayUnion(uid) })}><Ionicons name={liked ? 'heart' : 'heart-outline'} size={26} color={liked ? '#EF4444' : '#fff'} /></TouchableOpacity>
+                                    <AnimatedLikeButton
+                    liked={storyLiked}
+                    size={26}
+                    inactiveColor="#fff"
+                    onPress={() =>
+                      toggleStoryLike({
+                        story,
+                        myUid: uid,
+                        me: meData,
+                        currentLiked: storyLiked,
+                        onOptimistic: setStoryLiked,
+                        onRollback: setStoryLiked,
+                      })
+                    }
+                  />
                   <TouchableOpacity onPress={() => setShowComments(true)}><Ionicons name="chatbubble-outline" size={24} color="#fff" /></TouchableOpacity>
                   <TouchableOpacity onPress={() => setShowShare(true)}><Ionicons name="paper-plane-outline" size={24} color="#fff" /></TouchableOpacity>
                 </View>
