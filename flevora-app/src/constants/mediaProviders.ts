@@ -1,4 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { collection, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
+import { db } from '../config';
 
 export interface GiphyItem {
   id: string;
@@ -30,7 +32,7 @@ export interface AudiusTrack {
   durationSec: number;
   genre: string;
   permalink: string;
-  provider: 'audius';
+  provider: 'audius' | 'flevora_original';
 }
 
 export interface UserMediaPrefs {
@@ -83,7 +85,7 @@ export function getGiphyKey(overrideKey?: string): string {
 
 export async function fetchGiphyItems(
   kind: 'gifs' | 'stickers',
-  query: string,
+  queryText: string,
   dataSaver = false,
   overrideKey?: string,
   signal?: AbortSignal
@@ -91,7 +93,7 @@ export async function fetchGiphyItems(
   const key = getGiphyKey(overrideKey);
   if (!key) return { items: [], missingKey: true };
 
-  const q = query.trim();
+  const q = queryText.trim();
   const base = `https://api.giphy.com/v1/${kind}/${q ? 'search' : 'trending'}`;
   const params = new URLSearchParams({
     api_key: key,
@@ -133,10 +135,10 @@ export async function fetchGiphyItems(
 }
 
 export async function fetchAudiusTracks(
-  query: string,
+  queryText: string,
   signal?: AbortSignal
 ): Promise<{ tracks: AudiusTrack[]; error?: string }> {
-  const q = query.trim();
+  const q = queryText.trim();
   const url = q
     ? `https://api.audius.co/v1/tracks/search?query=${encodeURIComponent(q)}&limit=25`
     : 'https://api.audius.co/v1/tracks/trending?limit=25';
@@ -164,6 +166,38 @@ export async function fetchAudiusTracks(
   } catch (e: any) {
     if (e?.name === 'AbortError') return { tracks: [] };
     return { tracks: [], error: 'Could not load music catalog.' };
+  }
+}
+
+export async function fetchFlevoraOriginalAudios(queryText = ''): Promise<AudiusTrack[]> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'posts'), where('mediaType', '==', 'video'), orderBy('createdAt', 'desc'), limit(25))
+    );
+    const q = queryText.trim().toLowerCase();
+    return snap.docs
+      .map((d) => ({ id: d.id, ...(d.data() as any) }))
+      .filter((p) => p.mediaUrl && p.audience !== 'closeFriends' && !p.isArchived && !p.isDeleted && p.status !== 'deleted')
+      .map((p) => {
+        const uname = p.username || 'creator';
+        const title = p.audioTitle || `Original Audio • @${uname}`;
+        const thumb = p.coverUrl || (String(p.mediaUrl).includes('/video/upload/') ? String(p.mediaUrl).replace('/video/upload/', '/video/upload/so_0,w_200,c_fill/').replace(/\.(mp4|mov|webm|m4v)(\?.*)?$/i, '.jpg') : '');
+        return {
+          id: `orig_${p.id}`,
+          title,
+          artist: `@${uname}`,
+          handle: uname,
+          artworkUrl: thumb || p.userAvatar || '',
+          streamUrl: p.mediaUrl,
+          durationSec: Number(p.duration) || 30,
+          genre: 'Original Audio',
+          permalink: `flevora://reels?startId=${p.id}`,
+          provider: 'flevora_original' as const,
+        };
+      })
+      .filter((t) => !q || t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q));
+  } catch {
+    return [];
   }
 }
 
@@ -231,9 +265,9 @@ export async function toggleFavTrack(uid: string, track: AudiusTrack): Promise<U
 export async function recordSearchHistory(
   uid: string,
   kind: 'gifs' | 'music' | 'stickers',
-  query: string
+  queryText: string
 ): Promise<UserMediaPrefs> {
-  const q = query.trim();
+  const q = queryText.trim();
   const prefs = await getMediaPrefs(uid);
   if (!q) return prefs;
   const cur = prefs.searchHistory[kind] || [];
@@ -247,4 +281,3 @@ export async function recordSearchHistory(
   await saveMediaPrefs(uid, next);
   return next;
 }
-  
