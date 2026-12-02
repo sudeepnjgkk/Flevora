@@ -33,6 +33,7 @@ export async function togglePostLike({
   me,
   targetUser,
   forceLike = false,
+  currentLiked,
   onOptimistic,
   onRollback,
 }: {
@@ -41,6 +42,7 @@ export async function togglePostLike({
   me?: any;
   targetUser?: any;
   forceLike?: boolean;
+  currentLiked?: boolean;
   onOptimistic?: (nextLiked: boolean) => void;
   onRollback?: (prevLiked: boolean) => void;
 }): Promise<boolean> {
@@ -51,25 +53,26 @@ export async function togglePostLike({
   if (!post?.id || post.isDeleted || post.status === 'deleted') return false;
 
   const currentLikes: string[] = Array.isArray(post.likes) ? post.likes : [];
-  const wasLiked = currentLikes.includes(myUid);
+  const wasLiked = typeof currentLiked === 'boolean' ? currentLiked : currentLikes.includes(myUid);
   if (forceLike && wasLiked) return true;
 
   const lockKey = `post_${post.id}_${myUid}`;
   if (inFlight.has(lockKey)) return wasLiked;
   inFlight.add(lockKey);
 
-  const nextLiked = !wasLiked;
+  const nextLiked = forceLike ? true : !wasLiked;
   onOptimistic?.(nextLiked);
 
   try {
     await updateDoc(doc(db, 'posts', post.id), {
       likes: nextLiked ? arrayUnion(myUid) : arrayRemove(myUid),
     });
+    inFlight.delete(lockKey);
 
     if (nextLiked && canNotify(targetUser, myUid, post.uid)) {
       const notifId = `like_${post.id}_${myUid}`;
       const isReel = post.mediaType === 'video';
-      await setDoc(doc(db, 'notifications', notifId), {
+      setDoc(doc(db, 'notifications', notifId), {
         toUid: post.uid,
         fromUid: myUid,
         fromUsername: me?.username || 'user',
@@ -94,11 +97,61 @@ export async function togglePostLike({
     }
     return nextLiked;
   } catch {
+    inFlight.delete(lockKey);
     onRollback?.(wasLiked);
     Alert.alert('Action Failed', 'Could not update like. Check your internet or permissions.');
     return wasLiked;
-  } finally {
+  }
+}
+
+export async function toggleStoryLike({
+  story,
+  myUid,
+  me,
+  currentLiked,
+  onOptimistic,
+  onRollback,
+}: {
+  story: any;
+  myUid: string;
+  me?: any;
+  currentLiked?: boolean;
+  onOptimistic?: (nextLiked: boolean) => void;
+  onRollback?: (prevLiked: boolean) => void;
+}): Promise<boolean> {
+  if (!myUid || !story?.id) return false;
+  const currentLikes: string[] = Array.isArray(story.likes) ? story.likes : [];
+  const wasLiked = typeof currentLiked === 'boolean' ? currentLiked : currentLikes.includes(myUid);
+  const lockKey = `story_${story.id}_${myUid}`;
+  if (inFlight.has(lockKey)) return wasLiked;
+  inFlight.add(lockKey);
+
+  const nextLiked = !wasLiked;
+  onOptimistic?.(nextLiked);
+
+  try {
+    await updateDoc(doc(db, 'stories', story.id), {
+      likes: nextLiked ? arrayUnion(myUid) : arrayRemove(myUid),
+    });
     inFlight.delete(lockKey);
+    if (nextLiked && story.uid && story.uid !== myUid) {
+      setDoc(doc(db, 'notifications', `slike_${story.id}_${myUid}`), {
+        toUid: story.uid,
+        fromUid: myUid,
+        fromUsername: me?.username || 'user',
+        fromAvatar: me?.avatar || '',
+        type: 'like',
+        storyId: story.id,
+        message: 'liked your story.',
+        read: false,
+        createdAt: serverTimestamp(),
+      }, { merge: true }).catch(() => {});
+    }
+    return nextLiked;
+  } catch {
+    inFlight.delete(lockKey);
+    onRollback?.(wasLiked);
+    return wasLiked;
   }
 }
 
@@ -131,9 +184,10 @@ export async function toggleCommentLike({
 
   try {
     await updateDoc(ref, { likes: nextLiked ? arrayUnion(myUid) : arrayRemove(myUid) });
+    inFlight.delete(lockKey);
     if (nextLiked && canNotify(targetUser, myUid, comment.uid)) {
       const notifId = `clike_${targetId}_${myUid}`;
-      await setDoc(doc(db, 'notifications', notifId), {
+      setDoc(doc(db, 'notifications', notifId), {
         toUid: comment.uid,
         fromUid: myUid,
         fromUsername: me?.username || 'user',
@@ -158,8 +212,7 @@ export async function toggleCommentLike({
     }
     return nextLiked;
   } catch {
-    return wasLiked;
-  } finally {
     inFlight.delete(lockKey);
+    return wasLiked;
   }
 }
