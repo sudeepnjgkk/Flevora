@@ -36,6 +36,8 @@
       </div>
     </div>
     <div class="grid" id="stats"></div>
+    <div class="card"><h3>Verified Badge Requests</h3><div id="verifs">Loading...</div></div>
+    <div class="card"><h3>Copyright Reports</h3><div id="copyReps">Loading...</div></div>
     <div class="card"><h3>Account & Content Appeals</h3><div id="appeals">Loading...</div></div>
     <div class="card"><h3>Reported Content Queue</h3><div id="reports">Loading...</div></div>
     <div class="card">
@@ -71,8 +73,7 @@
     async function callModeration(method, payload = null, query = '') {
       const token = await auth.currentUser.getIdToken();
       const res = await fetch(`${API_URL}${query}`, {
-        method,
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: payload ? JSON.stringify(payload) : undefined,
       });
       const json = await res.json().catch(() => ({}));
@@ -83,10 +84,7 @@
     onAuthStateChanged(auth, async (u) => {
       if (!u) { loginBox.style.display = 'block'; dash.style.display = 'none'; return; }
       const token = await u.getIdTokenResult(true);
-      if (token.claims?.admin !== true) {
-        err.innerText = 'Admin Custom Claim (admin: true) required.';
-        await signOut(auth); return;
-      }
+      if (token.claims?.admin !== true) { err.innerText = 'Admin Custom Claim (admin: true) required.'; await signOut(auth); return; }
       loginBox.style.display = 'none'; dash.style.display = 'block';
       loadAll();
     });
@@ -94,27 +92,23 @@
     async function loadAll() {
       const [modData, us, ps, ss] = await Promise.all([
         callModeration('GET', null, '?view=adminDashboard'),
-        getDocs(collection(db, 'users')),
-        getDocs(collection(db, 'posts')),
-        getDocs(collection(db, 'stories')),
+        getDocs(collection(db, 'users')), getDocs(collection(db, 'posts')), getDocs(collection(db, 'stories')),
       ]);
       allUsers = us.docs.map(d => ({ id: d.id, ...d.data() }));
       allPosts = ps.docs.map(d => ({ id: d.id, ...d.data() }));
       allStories = ss.docs.map(d => ({ id: d.id, ...d.data() }));
-      const reps = modData.reports || [];
-      const apps = modData.appeals || [];
-      const logs = modData.logs || [];
+      const reps = modData.reports || [], apps = modData.appeals || [], logs = modData.logs || [];
+      const vReqs = modData.verificationRequests || [], cReps = modData.copyrightReports || [];
 
-      backupCache = {
-        users: allUsers.map(({ id, username, status, isVerified }) => ({ id, username, status, isVerified })),
-        postsCount: allPosts.length, reportsCount: reps.length, exportedAt: new Date().toISOString()
-      };
+      backupCache = { users: allUsers.map(({ id, username, status, isVerified }) => ({ id, username, status, isVerified })), postsCount: allPosts.length, reportsCount: reps.length, exportedAt: new Date().toISOString() };
       stats.innerHTML = [
         ['Users', allUsers.length], ['Posts', allPosts.length],
         ['Pending Reports', modData.summary?.pendingReports ?? reps.length],
         ['Open Appeals', modData.summary?.openAppeals ?? apps.length],
       ].map(([k, v]) => `<div class="stat"><div class="num">${v}</div><div>${k}</div></div>`).join('');
 
+      verifs.innerHTML = vReqs.map(v => `<div class="row"><div><b>${esc(v.knownAs)}</b> (${esc(v.category)}) • ${esc(v.status)}</div><div><button class="green" onclick="reviewVerif('${v.id}','approved')">Approve</button> <button class="red" onclick="reviewVerif('${v.id}','rejected')">Reject</button></div></div>`).join('') || 'None';
+      copyReps.innerHTML = cReps.map(c => `<div class="row"><div><b>${esc(c.claimantName)}</b> • ${esc(c.targetType)}:${esc(c.targetId)} (${esc(c.status)})</div><div><button class="amber" onclick="reviewCopy('${c.id}','under_review')">Review</button> <button class="green" onclick="reviewCopy('${c.id}','action_taken')">Action</button> <button class="gray" onclick="reviewCopy('${c.id}','dismissed')">Dismiss</button></div></div>`).join('') || 'None';
       appeals.innerHTML = apps.map(a => `<div class="row"><div><b>${esc(a.uid)}</b>: ${esc(a.reason || a.message)} (<b>${esc(a.status)}</b>)</div><div><button class="green" onclick="reviewAppeal('${a.id}','approved')">Approve</button> <button class="amber" onclick="reviewAppeal('${a.id}','more_info_requested')">Ask Info</button> <button class="red" onclick="reviewAppeal('${a.id}','rejected')">Reject</button></div></div>`).join('') || 'None';
       reports.innerHTML = reps.map(r => `<div class="row"><div><b>${esc(r.targetType || r.type)}</b> • ${esc(r.reason)} (${esc(r.status)})</div><div><button class="amber" onclick="setReport('${r.id}','under_review')">Review</button> <button class="green" onclick="setReport('${r.id}','action_taken')">Action Taken</button> <button class="gray" onclick="setReport('${r.id}','dismissed')">Dismiss</button></div></div>`).join('') || 'None';
       posts.innerHTML = allPosts.slice(0, 30).map(p => `<div class="row"><div>@${esc(p.username)} — ${esc(p.caption)} (${p.isDeleted ? 'Removed' : 'Live'})</div><div><button class="${p.isDeleted ? 'green' : 'red'}" onclick="togglePost('${p.id}','${p.uid}','${p.mediaType === 'video' ? 'reel' : 'post'}',${!p.isDeleted})">${p.isDeleted ? 'Restore' : 'Remove'}</button></div></div>`).join('') || 'None';
@@ -135,25 +129,12 @@
         </div>`).join('') || 'None';
     };
 
-    window.modUser = async (targetUid, action) => {
-      const reason = prompt(`Reason for ${action}:`);
-      if (!reason) return;
-      try { await callModeration('POST', { action, targetUid, reason }); loadAll(); } catch (e) { alert(e.message); }
-    };
-    window.reviewAppeal = async (appealId, decision) => {
-      const reason = prompt(`Decision reason for ${decision}:`);
-      if (!reason) return;
-      try { await callModeration('POST', { action: 'reviewAppeal', appealId, decision, reason }); loadAll(); } catch (e) { alert(e.message); }
-    };
-    window.setReport = async (reportId, status) => {
-      const reason = prompt(`Resolution note for ${status}:`) || status;
-      try { await callModeration('POST', { action: 'updateReportStatus', reportId, status, reason }); loadAll(); } catch (e) { alert(e.message); }
-    };
-    window.togglePost = async (targetId, targetOwnerUid, targetType, remove) => {
-      const reason = prompt(`Reason to ${remove ? 'remove' : 'restore'} ${targetType}:`);
-      if (!reason) return;
-      try { await callModeration('POST', { action: remove ? 'removeContent' : 'restoreContent', targetType, targetId, targetOwnerUid, reason }); loadAll(); } catch (e) { alert(e.message); }
-    };
+    window.reviewVerif = async (requestId, decision) => { const reason = prompt(`Note for ${decision}:`) || decision; try { await callModeration('POST', { action: 'reviewVerification', requestId, decision, reason }); loadAll(); } catch (e) { alert(e.message); } };
+    window.reviewCopy = async (reportId, status) => { const reason = prompt(`Note for ${status}:`) || status; try { await callModeration('POST', { action: 'reviewCopyright', reportId, status, reason }); loadAll(); } catch (e) { alert(e.message); } };
+    window.modUser = async (targetUid, action) => { const reason = prompt(`Reason for ${action}:`); if (!reason) return; try { await callModeration('POST', { action, targetUid, reason }); loadAll(); } catch (e) { alert(e.message); } };
+    window.reviewAppeal = async (appealId, decision) => { const reason = prompt(`Decision reason for ${decision}:`); if (!reason) return; try { await callModeration('POST', { action: 'reviewAppeal', appealId, decision, reason }); loadAll(); } catch (e) { alert(e.message); } };
+    window.setReport = async (reportId, status) => { const reason = prompt(`Resolution note for ${status}:`) || status; try { await callModeration('POST', { action: 'updateReportStatus', reportId, status, reason }); loadAll(); } catch (e) { alert(e.message); } };
+    window.togglePost = async (targetId, targetOwnerUid, targetType, remove) => { const reason = prompt(`Reason to ${remove ? 'remove' : 'restore'} ${targetType}:`); if (!reason) return; try { await callModeration('POST', { action: remove ? 'removeContent' : 'restoreContent', targetType, targetId, targetOwnerUid, reason }); loadAll(); } catch (e) { alert(e.message); } };
     window.cleanStories = async () => { const now = Date.now(); for (const s of allStories) if (s.expiresAt && s.expiresAt <= now) await deleteDoc(doc(db, 'stories', s.id)); loadAll(); };
     window.downloadBackup = () => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(backupCache, null, 2)], { type: 'application/json' })); a.download = 'flevora_backup.json'; a.click(); };
   </script>
