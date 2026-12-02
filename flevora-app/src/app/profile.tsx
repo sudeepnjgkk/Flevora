@@ -24,6 +24,8 @@ import { SavedLibraryView } from '../constants/SaveModals';
 import { NoteModal, NoteDetailModal, canSeeNote } from '../constants/NoteModal';
 import { BroadcastRoomModal } from '../constants/BroadcastRoomModal';
 import { BroadcastChannelsHub } from '../constants/BroadcastChannelsHub';
+import { AdditionalFeaturesModal, ExtraFeatureMode } from '../constants/AdditionalFeaturesModal';
+import { callExtrasApi } from '../constants/extrasSystem';
 import UploadScreen from './upload';
 
 const SCREEN_W = Dimensions.get('window').width;
@@ -57,6 +59,7 @@ export default function ProfileScreen() {
   const [colsOpen, setColsOpen] = useState(false);
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteDetailOpen, setNoteDetailOpen] = useState(false);
+  const [extraMode, setExtraMode] = useState<ExtraFeatureMode>(null);
   const [followMode, setFollowMode] = useState<'followers' | 'following' | 'requests' | 'friends' | null>(null);
   const [hlModal, setHlModal] = useState<{ open: boolean; item: any | null }>({ open: false, item: null });
   const [selectedPost, setSelectedPost] = useState<any | null>(null);
@@ -78,7 +81,7 @@ export default function ProfileScreen() {
     setLoading(true);
     try {
       const pPage = await fetchUserPostsPage(uid, null, 18);
-      setMyPosts(pPage.items);
+      setMyPosts(pPage.items.filter((x: any) => !x.isArchived && !x.isDeleted));
       setPostsCursor(pPage.lastDoc);
       setPostsHasMore(pPage.hasMore);
     } finally {
@@ -104,7 +107,7 @@ export default function ProfileScreen() {
     const pPage = await fetchUserPostsPage(uid, postsCursor, 18);
     setMyPosts((prev) => {
       const seen = new Set(prev.map((x) => x.id));
-      return [...prev, ...pPage.items.filter((x) => !seen.has(x.id))];
+      return [...prev, ...pPage.items.filter((x: any) => !seen.has(x.id) && !x.isArchived && !x.isDeleted)];
     });
     setPostsCursor(pPage.lastDoc);
     setPostsHasMore(pPage.hasMore);
@@ -138,7 +141,7 @@ export default function ProfileScreen() {
   const activeNote = canSeeNote(myNote, uid, uid, user, user) ? myNote : null;
   const isPro = user?.isProfessional || user?.accountType === 'creator' || user?.accountType === 'business';
   const pinnedIds: string[] = Array.isArray(user?.pinnedPostIds) ? user.pinnedPostIds : [];
-    return (
+  return (
     <View style={[styles.container, { backgroundColor: c.background }]}>
       <View style={styles.topBar}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
@@ -146,7 +149,8 @@ export default function ProfileScreen() {
           <Text style={[styles.username, { color: c.text }]}>@{user?.username || 'profile'}</Text>
           {(user?.isVerified || user?.verified) && <Ionicons name="checkmark-circle" size={16} color="#3B82F6" />}
         </View>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 15 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
+          <TouchableOpacity onPress={() => setExtraMode('qr')}><Ionicons name="qr-code-outline" size={22} color={c.text} /></TouchableOpacity>
           <TouchableOpacity onPress={() => setCustomOpen(true)}><Ionicons name="color-palette-outline" size={23} color={accentText} /></TouchableOpacity>
           <TouchableOpacity onPress={() => setCreateOpen(true)}><Ionicons name="add-circle-outline" size={26} color={c.text} /></TouchableOpacity>
           <TouchableOpacity onPress={() => setSettingsOpen(true)}><Ionicons name="menu-outline" size={28} color={c.text} /></TouchableOpacity>
@@ -327,17 +331,36 @@ export default function ProfileScreen() {
             },
           },
           {
+            key: 'archive',
+            label: 'Archive Post',
+            icon: 'archive-outline',
+            onPress: async () => {
+              await callExtrasApi('', 'POST', { action: 'archive', itemType: 'post', itemId: gridMenuPost.id, archived: true }).catch(() => {});
+              setMyPosts((p) => p.filter((x) => x.id !== gridMenuPost.id));
+            },
+          },
+          {
             key: 'hide',
             label: 'Hide from Profile Grid',
             icon: 'eye-off-outline',
             onPress: () => toggleHideGridItem(uid, gridMenuPost.id, true),
           },
           {
-            key: 'del',
-            label: 'Delete Post',
-            icon: 'trash-outline',
+            key: 'softDel',
+            label: 'Move to Recently Deleted (30 Days)',
+            icon: 'trash-bin-outline',
             destructive: true,
             dividerBefore: true,
+            onPress: async () => {
+              await callExtrasApi('', 'POST', { action: 'recently_deleted', op: 'soft_delete', itemType: 'post', itemId: gridMenuPost.id }).catch(() => {});
+              setMyPosts((p) => p.filter((x) => x.id !== gridMenuPost.id));
+            },
+          },
+          {
+            key: 'del',
+            label: 'Delete Permanently',
+            icon: 'trash-outline',
+            destructive: true,
             onPress: () => setDeleteTargetPost(gridMenuPost),
           },
         ] : []}
@@ -369,6 +392,7 @@ export default function ProfileScreen() {
       <NoteDetailModal visible={noteDetailOpen} note={activeNote} owner={user} me={user} myUid={uid} onEditOwn={() => setNoteOpen(true)} onClose={() => setNoteDetailOpen(false)} />
       <BroadcastRoomModal visible={!!activeCh} channel={activeCh} myUid={uid} me={user} onClose={() => setActiveCh(null)} />
       <BroadcastChannelsHub visible={hubOpen} myUid={uid} me={user} onClose={() => setHubOpen(false)} />
+      <AdditionalFeaturesModal mode={extraMode} uid={uid} user={user} onClose={() => setExtraMode(null)} />
       <Modal visible={colsOpen} animationType="slide" onRequestClose={() => setColsOpen(false)}>
         <View style={[styles.container, { backgroundColor: c.background }]}>
           <View style={[styles.topBar, { borderBottomWidth: 0.5, borderBottomColor: c.border }]}>
@@ -412,3 +436,4 @@ const styles = StyleSheet.create({
   colBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 11, borderRadius: 10, marginVertical: 8 },
   badge: { position: 'absolute', top: 6, right: 6 },
 });
+                    
