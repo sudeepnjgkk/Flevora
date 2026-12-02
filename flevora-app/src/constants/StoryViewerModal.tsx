@@ -5,6 +5,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { VideoView, useVideoPlayer } from 'expo-video';
+import { AnimatedLikeButton } from './LikeComponents';
+import { toggleStoryLike } from './likeSystem';
 import { useRouter } from 'expo-router';
 import { doc, updateDoc, deleteDoc, addDoc, setDoc, collection, onSnapshot, arrayUnion, arrayRemove, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../config';
@@ -103,6 +105,10 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
 
   if (!visible || !story) return null;
   const liked = (story.likes || []).includes(uid);
+    const [storyLiked, setStoryLiked] = useState((story.likes || []).includes(uid));
+  useEffect(() => {
+    setStoryLiked((story?.likes || []).includes(uid));
+  }, [story?.id, story?.likes, uid]);
   const replyPolicy = owner?.storySettings?.replies || 'Everyone';
   const canReply = replyPolicy === 'Everyone' || (replyPolicy === 'People you follow' && Array.isArray(owner?.following) && owner.following.includes(uid));
   const ownerMuted = Array.isArray(meData?.mutedStories) && meData.mutedStories.includes(story.uid);
