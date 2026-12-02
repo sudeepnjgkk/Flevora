@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View, Text, FlatList, TouchableOpacity, Pressable, Image, Alert,
+  View, Text, FlatList, TouchableOpacity, Image, Alert,
   StyleSheet, Dimensions, ActivityIndicator, AppState, Share,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -24,7 +24,7 @@ import {
   canViewReelExtended, rankReelsForYou, recordDeduplicatedReelView, REEL_FILTERS,
 } from '../constants/reelsSystem';
 import { BRAND, NEON } from '../constants/theme';
-import { AnimatedLikeButton } from '../constants/LikeComponents';
+import { AnimatedLikeButton, DoubleTapHeartOverlay } from '../constants/LikeComponents';
 import { formatLikeCount, togglePostLike } from '../constants/likeSystem';
 import { SaveButton, SaveCollectionSheet } from '../constants/SaveModals';
 import { toggleSavePost } from '../constants/saveSystem';
@@ -58,14 +58,10 @@ function ReelItem({
   const baseSpeed = item.playbackSpeed || 1;
   const [speed, setSpeed] = useState(baseSpeed);
   const [hold2x, setHold2x] = useState(false);
-  const [heartPop, setHeartPop] = useState(false);
 
-  const lastTap = useRef(0);
-  const tapTimer = useRef<any>(null);
   const holdTimer = useRef<any>(null);
   const holdingRef = useRef(false);
   const viewedRef = useRef(false);
-  const likeBusyRef = useRef(false);
 
   const mediaUri = item.mediaUrl || (Array.isArray(item.media) ? item.media[0] : '') || '';
   const player = useVideoPlayer(mediaUri, (p) => {
@@ -75,10 +71,8 @@ function ReelItem({
   });
 
   useEffect(() => {
-    if (!likeBusyRef.current) {
-      setLiked(Array.isArray(item.likes) && item.likes.includes(uid));
-      setLikeCount(Array.isArray(item.likes) ? item.likes.length : 0);
-    }
+    setLiked(Array.isArray(item.likes) && item.likes.includes(uid));
+    setLikeCount(Array.isArray(item.likes) ? item.likes.length : 0);
     setReposted(Array.isArray(item.reposts) && item.reposts.includes(uid));
     setRepostCount(Array.isArray(item.reposts) ? item.reposts.length : 0);
   }, [item.likes, item.reposts, uid]);
@@ -139,34 +133,27 @@ function ReelItem({
   const audioMeta = typeof getAudioMeta === 'function' ? getAudioMeta(item, owner) : { title: 'Original Audio', artist: owner?.username || 'creator' };
   const filterPreset = Array.isArray(REEL_FILTERS) ? REEL_FILTERS.find((f) => f.name === item.filter) : undefined;
 
-  const triggerLike = async (forceLike = false) => {
-    if (screenLocked || likeBusyRef.current) return;
-    if (forceLike) { setHeartPop(true); setTimeout(() => setHeartPop(false), 650); }
+  const triggerLike = (forceLike = false) => {
+    if (screenLocked) return;
+    const prevLiked = liked;
     const prevCount = likeCount;
-    likeBusyRef.current = true;
-    await togglePostLike({
+    togglePostLike({
       post: item,
       myUid: uid,
       me,
       targetUser: owner,
       forceLike,
-      onOptimistic: (nextLiked) => { setLiked(nextLiked); setLikeCount(Math.max(0, prevCount + (nextLiked ? 1 : -1))); },
-      onRollback: (wasLiked) => { setLiked(wasLiked); setLikeCount(prevCount); },
+      currentLiked: prevLiked,
+      onOptimistic: (nextLiked) => {
+        if (nextLiked === prevLiked) return;
+        setLiked(nextLiked);
+        setLikeCount(Math.max(0, prevCount + (nextLiked ? 1 : -1)));
+      },
+      onRollback: (wasLiked) => {
+        setLiked(wasLiked);
+        setLikeCount(prevCount);
+      },
     });
-    likeBusyRef.current = false;
-  };
-
-  const handleCenterPress = () => {
-    if (screenLocked) return;
-    const now = Date.now();
-    if (now - lastTap.current < 280) {
-      if (tapTimer.current) clearTimeout(tapTimer.current);
-      lastTap.current = 0;
-      triggerLike(true);
-    } else {
-      lastTap.current = now;
-      tapTimer.current = setTimeout(() => setPaused((p) => !p), 270);
-    }
   };
 
   const onHold2xStart = () => {
@@ -224,11 +211,18 @@ function ReelItem({
   };
     return (
     <View style={s.reel}>
-      <VideoView player={player} style={StyleSheet.absoluteFill} surfaceType="textureView" nativeControls={false} contentFit="cover" />
-      {!!filterPreset && filterPreset.opacity > 0 && (
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity }]} />
-      )}
-      <Pressable onPress={handleCenterPress} onLongPress={() => !screenLocked && setOptOpen(true)} delayLongPress={450} style={[StyleSheet.absoluteFill, { zIndex: 1 }]} />
+      <DoubleTapHeartOverlay
+        style={StyleSheet.absoluteFill}
+        disabled={screenLocked}
+        onSingleTap={() => setPaused((p) => !p)}
+        onDoubleTap={() => triggerLike(true)}
+        onLongPress={() => setOptOpen(true)}
+      >
+        <VideoView player={player} style={StyleSheet.absoluteFill} surfaceType="textureView" nativeControls={false} contentFit="cover" />
+        {!!filterPreset && filterPreset.opacity > 0 && (
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity }]} />
+        )}
+      </DoubleTapHeartOverlay>
 
       {!screenLocked && (
         <>
@@ -248,7 +242,6 @@ function ReelItem({
         </View>
       )}
       {paused && !videoErr && <Ionicons name="play" size={56} color="rgba(255,255,255,0.85)" style={s.centerIcon} pointerEvents="none" />}
-      {heartPop && <Ionicons name="heart" size={86} color="#EF4444" style={s.centerIcon} pointerEvents="none" />}
       {hold2x && (
         <View style={s.hintPill} pointerEvents="none">
           <Text style={{ color: BRAND, fontWeight: '800', fontSize: 13 }}>2x Speed</Text>
@@ -413,10 +406,7 @@ export default function ReelsScreen() {
   const showRepostToast = (rid: string) => { setToastReelId(rid); if (timerRef.current) clearTimeout(timerRef.current); timerRef.current = setTimeout(() => setToastReelId(null), 4000); };
   const undoRepost = async () => { if (!uid || !toastReelId) return; const r = toastReelId; setToastReelId(null); await updateDoc(doc(db, 'posts', r), { reposts: arrayRemove(uid), [`repostThoughts.${uid}`]: deleteField() }).catch(() => {}); };
   const onView = useRef(({ viewableItems }: any) => { if (viewableItems[0]?.item?.id) setActiveId(viewableItems[0].item.id); }).current;
-
-  const openCommentSafe = useCallback((reel: any) => {
-    setCommentPost((prev: any) => (prev?.id === reel.id ? prev : reel));
-  }, []);
+  const openCommentSafe = useCallback((reel: any) => { setCommentPost((prev: any) => (prev?.id === reel.id ? prev : reel)); }, []);
 
   const handleInterested = async (reel: any) => {
     try {
