@@ -111,6 +111,7 @@ export function AskFlevoraAIModal({ visible, reel, onClose }: any) {
 
 export function AudioDetailModal({ visible, reel, owner, me, myUid, usersMap, onSelectReel, onClose }: any) {
   const { c } = useTheme();
+  const router = useRouter();
   const [reels, setReels] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState('');
@@ -128,9 +129,17 @@ export function AudioDetailModal({ visible, reel, owner, me, myUid, usersMap, on
 
   useEffect(() => { if (visible) load(); }, [visible, reel?.id]);
 
+  const useThisAudio = () => {
+    if (!reel || audio.restricted) return;
+    onClose();
+    router.push(
+      `/upload?initialMode=REEL&remixOfId=${encodeURIComponent(reel.id)}&remixOfUser=${encodeURIComponent(audio.artist || owner?.username || 'creator')}` as any
+    );
+  };
+
   return (
     <SheetWrap visible={visible} title="Audio" onClose={onClose}>
-      <View style={{ padding: 16, maxHeight: 450 }}>
+      <View style={{ padding: 16, maxHeight: 480 }}>
         {!audio.available ? (
           <Text style={{ color: c.muted, textAlign: 'center', paddingVertical: 24 }}>Audio metadata is unavailable for this Reel.</Text>
         ) : (
@@ -146,6 +155,12 @@ export function AudioDetailModal({ visible, reel, owner, me, myUid, usersMap, on
                 <Text style={{ color: c.muted, fontSize: 13 }}>{audio.artist} {audio.isOriginal ? '• Original Audio' : ''}</Text>
                 {audio.restricted && <Text style={{ color: '#EF4444', fontSize: 12, marginTop: 2 }}>Restricted audio</Text>}
               </View>
+              {!audio.restricted && (
+                <TouchableOpacity onPress={useThisAudio} style={[s.useAudioBtn, { backgroundColor: BRAND }]}>
+                  <Ionicons name="musical-notes" size={14} color={BRAND_TEXT} />
+                  <Text style={{ color: BRAND_TEXT, fontWeight: '800', fontSize: 12 }}>Use Audio</Text>
+                </TouchableOpacity>
+              )}
             </View>
             <Text style={{ color: c.muted, fontSize: 12, fontWeight: '700', marginBottom: 8 }}>REELS WITH THIS AUDIO ({reels.length})</Text>
             {loading ? <ActivityIndicator color={BRAND} style={{ marginVertical: 20 }} /> : err ? (
@@ -341,6 +356,7 @@ const s = StyleSheet.create({
   infoRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   box: { borderWidth: 1, borderRadius: 12, padding: 12 },
   audioImg: { width: 52, height: 52, borderRadius: 10 },
+  useAudioBtn: { flexDirection: 'row', alignItems: 'center', gap: 5, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 14 },
   gridItem: { width: W, height: W, padding: 2 },
   gridBox: { flex: 1, borderRadius: 8, justifyContent: 'center', alignItems: 'center' },
   selRow: { flexDirection: 'row', alignItems: 'center', padding: 12, borderRadius: 10, borderWidth: 1 },
