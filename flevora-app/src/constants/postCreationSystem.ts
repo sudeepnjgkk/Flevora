@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  addDoc, collection, doc, getDoc, serverTimestamp, updateDoc,
+  addDoc, collection, doc, getDoc, runTransaction, serverTimestamp, updateDoc,
 } from 'firebase/firestore';
 import { db } from '../config';
 import type { Lang } from './i18n';
@@ -61,9 +61,25 @@ export const POST_FILTERS = [
 export const ASPECT_RATIOS = [
   { key: '1:1', label: '1:1', ratio: 1 },
   { key: '4:5', label: '4:5', ratio: 1.25 },
+  { key: '3:4', label: '3:4', ratio: 1.333 },
+  { key: '16:9', label: '16:9', ratio: 0.5625 },
+  { key: '9:16', label: '9:16', ratio: 1.777 },
   { key: '1.91:1', label: '1.91:1', ratio: 0.52 },
   { key: 'original', label: 'Original', ratio: 1.1 },
 ] as const;
+
+export function getAspectHeightRatio(key?: string): number {
+  const found = ASPECT_RATIOS.find((a) => a.key === key);
+  return found ? found.ratio : 1.15;
+}
+
+export interface PhotoTagCoord {
+  uid: string;
+  username: string;
+  x: number;
+  y: number;
+  slideIdx: number;
+}
 
 export interface MediaSlide {
   id: string;
@@ -75,6 +91,8 @@ export interface MediaSlide {
   flip: boolean;
   muted: boolean;
   altText: string;
+  coverUri?: string;
+  coverSec?: number;
 }
 
 export interface PostDraft {
@@ -84,6 +102,7 @@ export interface PostDraft {
   caption: string;
   location: string;
   taggedUids: string[];
+  photoTags?: PhotoTagCoord[];
   collaboratorUids: string[];
   audience: 'everyone' | 'followers' | 'closeFriends';
   hideLikeCount: boolean;
@@ -211,13 +230,13 @@ export async function deletePostDraft(uid: string, draftId: string): Promise<voi
 }
 
 export async function publishPostToFirestore({
-  uid, userData, slides, uploadedUrls, aspectRatio, caption, location,
-  taggedUids, collaboratorUids, audience, hideLikeCount, hideViewCount,
+  uid, userData, slides, uploadedUrls, coverUrl = '', aspectRatio, caption, location,
+  taggedUids, photoTags = [], collaboratorUids, audience, hideLikeCount, hideViewCount,
   commentsDisabled, allowReshare, remixOf, allUsers,
 }: {
-  uid: string; userData: any; slides: MediaSlide[]; uploadedUrls: string[];
+  uid: string; userData: any; slides: MediaSlide[]; uploadedUrls: string[]; coverUrl?: string;
   aspectRatio: string; caption: string; location: string;
-  taggedUids: string[]; collaboratorUids: string[];
+  taggedUids: string[]; photoTags?: PhotoTagCoord[]; collaboratorUids: string[];
   audience: 'everyone' | 'followers' | 'closeFriends';
   hideLikeCount: boolean; hideViewCount: boolean;
   commentsDisabled: boolean; allowReshare: boolean;
@@ -227,7 +246,14 @@ export async function publishPostToFirestore({
   const hashtags = Array.from(new Set((caption.match(/#\w+/g) || []).map((h) => h.toLowerCase())));
   const mentionNames = Array.from(new Set((caption.match(/@([a-zA-Z0-9_]+)/g) || []).map((m) => m.slice(1).toLowerCase())));
   const mentionedUids = allUsers.filter((u) => mentionNames.includes((u.username || '').toLowerCase())).map((u) => u.id);
-  const taggedUsernames = allUsers.filter((u) => taggedUids.includes(u.id)).map((u) => (u.username || '').toLowerCase()).filter(Boolean);
+  const allTagIds = Array.from(new Set([...taggedUids, ...photoTags.map((t) => t.uid)]));
+  const taggedUsernames = allUsers.filter((u) => allTagIds.includes(u.id)).map((u) => (u.username || '').toLowerCase()).filter(Boolean);
+
+  const firstVid = slides[0]?.type === 'video' ? uploadedUrls[0] : '';
+  const coverSec = slides[0]?.coverSec || 0;
+  const derivedCover = coverUrl || (firstVid && firstVid.includes('res.cloudinary.com') && firstVid.includes('/video/upload/')
+    ? firstVid.replace('/video/upload/', `/video/upload/so_${coverSec},w_640,c_fill/`).replace(/\.(mp4|mov|webm|m4v)(\?.*)?$/i, '.jpg')
+    : '');
 
   const ref = await addDoc(collection(db, 'posts'), {
     uid,
@@ -235,6 +261,7 @@ export async function publishPostToFirestore({
     userAvatar: userData.photoUrl || userData.avatar || '',
     mediaUrl: uploadedUrls[0],
     media: uploadedUrls,
+    ...(derivedCover ? { coverUrl: derivedCover } : {}),
     mediaTypes: slides.map((s) => s.type),
     mediaType: slides[0]?.type === 'video' ? 'video' : 'image',
     aspectRatio,
@@ -243,9 +270,10 @@ export async function publishPostToFirestore({
     caption: caption.trim(),
     hashtags,
     mentions: mentionedUids,
-    taggedUids,
+    taggedUids: allTagIds,
     taggedUsers: taggedUsernames,
-    pendingCollaborators: collaboratorUids,
+    photoTags,
+    pendingCollaborators: collaboratorUids.slice(0, 3),
     collaborators: [],
     location: location.trim(),
     audience,
@@ -263,19 +291,19 @@ export async function publishPostToFirestore({
     updatedAt: serverTimestamp(),
   });
 
-  const notifyTargets = new Set([...taggedUids, ...mentionedUids]);
+  const notifyTargets = new Set([...allTagIds, ...mentionedUids]);
   for (const tid of notifyTargets) {
     if (tid && tid !== uid) {
       await addDoc(collection(db, 'notifications'), {
         toUid: tid, fromUid: uid, fromUsername: userData.username || 'user',
-        type: taggedUids.includes(tid) ? 'tag' : 'mention',
+        type: allTagIds.includes(tid) ? 'tag' : 'mention',
         postId: ref.id,
-        message: taggedUids.includes(tid) ? 'tagged you in a post.' : 'mentioned you in a post.',
+        message: allTagIds.includes(tid) ? 'tagged you in a post.' : 'mentioned you in a post.',
         read: false, createdAt: serverTimestamp(),
       }).catch(() => {});
     }
   }
-  for (const cid of collaboratorUids) {
+  for (const cid of collaboratorUids.slice(0, 3)) {
     if (cid && cid !== uid) {
       await addDoc(collection(db, 'notifications'), {
         toUid: cid, fromUid: uid, fromUsername: userData.username || 'user',
@@ -286,6 +314,27 @@ export async function publishPostToFirestore({
     }
   }
   return ref.id;
+}
+
+export async function respondCollabInvite(postId: string, myUid: string, accept: boolean): Promise<'accepted' | 'declined' | 'unavailable'> {
+  if (!postId || !myUid) return 'unavailable';
+  const postRef = doc(db, 'posts', postId);
+  return runTransaction(db, async (tx) => {
+    const snap = await tx.get(postRef);
+    if (!snap.exists()) return 'unavailable';
+    const d = snap.data() || {};
+    const pending: string[] = Array.isArray(d.pendingCollaborators) ? d.pendingCollaborators : [];
+    const collabs: string[] = Array.isArray(d.collaborators) ? d.collaborators : [];
+    if (!pending.includes(myUid)) return collabs.includes(myUid) ? 'accepted' : 'unavailable';
+    const nextPending = pending.filter((x) => x !== myUid);
+    const nextCollabs = accept ? Array.from(new Set([...collabs, myUid])) : collabs;
+    tx.update(postRef, {
+      pendingCollaborators: nextPending,
+      collaborators: nextCollabs,
+      updatedAt: serverTimestamp(),
+    });
+    return accept ? 'accepted' : 'declined';
+  });
 }
 
 export async function updatePublishedPost(postId: string, patch: Record<string, any>) {
