@@ -4,12 +4,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { addDoc, collection, doc, updateDoc, arrayUnion, arrayRemove, serverTimestamp } from 'firebase/firestore';
 import { db } from '../config';
-import { BRAND, BRAND_TEXT, NEON } from './theme';
-
-const CHAT_COLORS = [NEON.purple, NEON.pink, '#3B82F6', '#10B981', '#F97316'];
+import { BRAND, BRAND_TEXT } from './theme';
+import { DM_CHAT_THEMES, DmChatTheme } from './DmPolishExtras';
 
 export function ChatInfoModal({
-  visible, onClose, myUid, me, chatId, convo, otherUser, allUsers = [], msgs, c, chatColor, onChangeColor, onLeaveOrDelete,
+  visible, onClose, myUid, me, chatId, convo, otherUser, allUsers = [], msgs, c, chatTheme, onSelectTheme, onLeaveOrDelete,
 }: any) {
   const router = useRouter();
   const [search, setSearch] = useState('');
@@ -20,7 +19,7 @@ export function ChatInfoModal({
   const isGroup = convo?.type === 'group';
   const isAdmin = isGroup && Array.isArray(convo?.admins) && convo.admins.includes(myUid);
   const isMuted = Boolean(me?.mutedMsgChats?.[otherUser?.id || chatId]);
-  const mediaMsgs = (msgs || []).filter((m: any) => !!m.mediaUrl && m.mediaType !== 'audio');
+  const mediaMsgs = (msgs || []).filter((m: any) => !!m.mediaUrl && m.mediaType !== 'audio' && !m.viewOnce);
   const searched = search.trim() ? (msgs || []).filter((m: any) => (m.text || '').toLowerCase().includes(search.toLowerCase())) : [];
   const members = (convo?.participants || []).map((id: string) => (id === myUid ? { id: myUid, ...me } : allUsers.find((u: any) => u.id === id) || { id, username: 'user' }));
   const addCandidates = allUsers.filter((u: any) => !(convo?.participants || []).includes(u.id));
@@ -85,12 +84,18 @@ export function ChatInfoModal({
             )}
 
             <View style={[s.card, { backgroundColor: c.card, borderColor: c.border }]}>
-              <Text style={{ color: c.muted, fontSize: 11, fontWeight: '700', marginBottom: 8 }}>CHAT THEME COLOR</Text>
-              <View style={{ flexDirection: 'row', gap: 12 }}>
-                {CHAT_COLORS.map((col) => (
-                  <TouchableOpacity key={col} onPress={() => onChangeColor(col)} style={[s.cDot, { backgroundColor: col, borderWidth: chatColor === col ? 3 : 0, borderColor: c.text }]} />
-                ))}
-              </View>
+              <Text style={{ color: c.muted, fontSize: 11, fontWeight: '700', marginBottom: 8 }}>PERSONAL CHAT THEME & WALLPAPER (ONLY FOR YOU)</Text>
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10 }}>
+                {DM_CHAT_THEMES.map((th: DmChatTheme) => {
+                  const active = chatTheme?.id === th.id;
+                  return (
+                    <TouchableOpacity key={th.id} onPress={() => onSelectTheme?.(th.id)} style={[s.themeChip, { borderColor: active ? th.accent : c.border, backgroundColor: c.input }]}>
+                      <View style={[s.cDot, { backgroundColor: th.accent }]} />
+                      <Text style={{ color: c.text, fontSize: 11, fontWeight: '700' }}>{th.name}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
             </View>
 
             <View style={[s.card, { backgroundColor: c.card, borderColor: c.border }]}>
@@ -192,7 +197,8 @@ const s = StyleSheet.create({
   pill: { flex: 1, paddingVertical: 8, borderRadius: 12, alignItems: 'center' },
   av: { width: 76, height: 76, borderRadius: 38 },
   card: { padding: 12, borderRadius: 14, borderWidth: 1 },
-  cDot: { width: 28, height: 28, borderRadius: 14 },
+  themeChip: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 10, paddingVertical: 8, borderRadius: 12, borderWidth: 1.5 },
+  cDot: { width: 16, height: 16, borderRadius: 8 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 12, borderBottomWidth: 0.5 },
   rTxt: { fontSize: 15, fontWeight: '600' },
   inp: { borderRadius: 12, padding: 12, marginBottom: 10 },
