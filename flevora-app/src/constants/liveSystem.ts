@@ -491,3 +491,48 @@ export function computeLiveAnalytics(sessions: any[]) {
     totalShares,
   };
 }
+export interface LiveQuestion {
+  id: string;
+  uid: string;
+  username: string;
+  text: string;
+  status: 'pending' | 'selected' | 'answered';
+  createdAtMs: number;
+}
+
+let lastQuestionMs = 0;
+
+export async function submitLiveQuestion(liveId: string, uid: string, username: string, text: string) {
+  const clean = text.trim();
+  if (!clean) throw new Error('Question cannot be empty.');
+  if (clean.length > 180) throw new Error('Max 180 characters allowed.');
+  const now = Date.now();
+  if (now - lastQuestionMs < 4000) throw new Error('Please wait a few seconds before asking again.');
+  lastQuestionMs = now;
+  await addDoc(collection(db, 'live_sessions', liveId, 'questions'), {
+    uid,
+    username,
+    text: clean,
+    status: 'pending',
+    createdAtMs: now,
+    createdAt: serverTimestamp(),
+  });
+}
+
+export async function selectLiveQuestion(liveId: string, q: LiveQuestion | null) {
+  await updateDoc(doc(db, 'live_sessions', liveId), {
+    activeQuestion: q ? { id: q.id, uid: q.uid, username: q.username, text: q.text } : null,
+  });
+  if (q) {
+    await updateDoc(doc(db, 'live_sessions', liveId, 'questions', q.id), { status: 'selected' }).catch(() => {});
+  }
+}
+
+export async function markLiveQuestionAnswered(liveId: string, qId: string) {
+  await updateDoc(doc(db, 'live_sessions', liveId, 'questions', qId), { status: 'answered' }).catch(() => {});
+  await updateDoc(doc(db, 'live_sessions', liveId), { activeQuestion: null }).catch(() => {});
+}
+
+export async function dismissLiveQuestion(liveId: string, qId: string) {
+  await deleteDoc(doc(db, 'live_sessions', liveId, 'questions', qId)).catch(() => {});
+}
