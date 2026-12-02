@@ -20,7 +20,7 @@ import { EditProfileModal, FollowListModal, ProfessionalModal } from '../constan
 import { fetchUserPostsPage } from '../constants/profileHelpers';
 import { DataExportModal } from '../constants/DataExportModal';
 import { AccountStatusModal } from '../constants/AccountStatusModal';
-import { AdditionalFeaturesModal, ExtraFeatureMode } from '../constants/AdditionalFeaturesModal';
+import { AccountSwitcherModal } from '../constants/AccountSwitcherModal';
 
 type SubPage =
   | 'menu' | 'account' | 'security' | 'deactivate' | 'saved' | 'activity'
@@ -42,7 +42,7 @@ export default function SettingsScreen({ onClose }: { onClose?: () => void }) {
   const [reqOpen, setReqOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [statusOpen, setStatusOpen] = useState(false);
-  const [extraMode, setExtraMode] = useState<ExtraFeatureMode>(null);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
 
   useEffect(() => {
     if (!uid) return;
@@ -80,9 +80,8 @@ export default function SettingsScreen({ onClose }: { onClose?: () => void }) {
     {
       title: 'Your account',
       items: [
+        { key: 'switcher', title: 'Switch or Add Account', sub: 'Manage saved accounts on this device', icon: 'people-circle-outline', onPress: () => setSwitcherOpen(true) },
         { key: 'account', title: 'Account & Personal Details', sub: 'Name, username, email, privacy info', icon: 'person-circle-outline', onPress: () => setSubPage('account') },
-        { key: 'qr', title: 'QR Code & Profile Link', sub: 'Share or scan safe profile QR', icon: 'qr-code-outline', onPress: () => setExtraMode('qr') },
-        { key: 'verified', title: 'Verified Badge', sub: 'Request or check badge status', icon: 'checkmark-circle-outline', onPress: () => setExtraMode('verified') },
         { key: 'security', title: 'Password and Security', sub: 'Change password, reset link, login activity', icon: 'shield-checkmark-outline', onPress: () => setSubPage('security') },
         { key: 'download', title: 'Download Your Information', sub: 'Request & download your personal data ZIP archive', icon: 'download-outline', onPress: () => setExportOpen(true) },
         { key: 'deactivate', title: 'Deactivation and Deletion', sub: 'Deactivate or permanently delete account', icon: 'trash-outline', onPress: () => setSubPage('deactivate') },
@@ -91,23 +90,16 @@ export default function SettingsScreen({ onClose }: { onClose?: () => void }) {
     {
       title: 'How you use Flevora',
       items: [
-        { key: 'saved', title: 'Saved', sub: `${user?.savedPosts?.length || 0} saved posts & collections`, icon: 'bookmark-outline', onPress: () => setSubPage('saved') },
-        { key: 'archive', title: 'Archive', sub: 'Archived posts, Reels & stories', icon: 'archive-outline', onPress: () => setExtraMode('archive') },
-        { key: 'deleted', title: 'Recently Deleted', sub: 'Restore or permanently delete (30 days)', icon: 'trash-bin-outline', onPress: () => setExtraMode('deleted') },
-        { key: 'activity', title: 'Your Activity', sub: 'Posts, likes, and search history', icon: 'time-outline', onPress: () => setExtraMode('activity') },
+        { key: 'saved', title: 'Saved', sub: `${user?.savedPosts?.length || 0} saved posts`, icon: 'bookmark-outline', onPress: () => setSubPage('saved') },
+        { key: 'activity', title: 'Your Activity', sub: 'Posts, likes, and search history', icon: 'time-outline', onPress: () => setSubPage('activity') },
         { key: 'notifications', title: 'Notifications', sub: 'Likes, comments, follows, pause alerts', icon: 'notifications-outline', onPress: () => setSubPage('notifications') },
         { key: 'time', title: 'Time Management', sub: 'Daily usage reminder goal', icon: 'hourglass-outline', onPress: () => setSubPage('time') },
-        { key: 'datasaver', title: 'Data Saver', sub: 'Autoplay & lower-data previews', icon: 'cellular-outline', onPress: () => setExtraMode('datasaver') },
       ],
     },
     {
       title: 'Your insights and tools',
       items: [
         { key: 'pro', title: 'Professional Dashboard & Account Type', sub: `${user?.accountType || 'Personal'} • Real insights`, icon: 'stats-chart-outline', onPress: () => setProOpen(true) },
-        { key: 'monetization', title: 'Creator Monetization, Gifts & Subscriptions', sub: 'Eligibility, catalog & earnings ledger', icon: 'wallet-outline', onPress: () => setExtraMode('monetization') },
-        { key: 'shopping', title: 'Product Tagging & Shopping', sub: 'Manage tagged products & external shop links', icon: 'bag-handle-outline', onPress: () => setExtraMode('shopping') },
-        { key: 'crosspost', title: 'Cross-posting & Sharing', sub: 'Authorized channel sharing & logs', icon: 'share-social-outline', onPress: () => setExtraMode('crosspost') },
-        { key: 'addyours', title: 'Add Yours Challenges', sub: 'Browse public story prompts', icon: 'sparkles-outline', onPress: () => setExtraMode('addyours') },
       ],
     },
     {
@@ -142,8 +134,7 @@ export default function SettingsScreen({ onClose }: { onClose?: () => void }) {
       title: 'App and support',
       items: [
         { key: 'accountStatus', title: 'Account Status & Appeals', sub: 'Standing, removed content, appeals & reports', icon: 'shield-outline', onPress: () => setStatusOpen(true) },
-        { key: 'help', title: 'Help Center', sub: 'Searchable FAQs & guides', icon: 'help-circle-outline', onPress: () => setExtraMode('help') },
-        { key: 'copyright', title: 'Copyright Reporting', sub: 'Submit IP / copyright complaint', icon: 'document-text-outline', onPress: () => setExtraMode('copyright') },
+        { key: 'help', title: 'Help Center', sub: 'FAQs & support guide', icon: 'help-circle-outline', onPress: () => setSubPage('help') },
         { key: 'report', title: 'Report a Problem', sub: 'Send technical feedback', icon: 'flag-outline', onPress: () => setSubPage('report') },
         { key: 'about', title: 'About Flevora', sub: 'Version 1.0.0 & App Permissions', icon: 'information-circle-outline', onPress: () => setSubPage('about') },
       ],
@@ -251,7 +242,7 @@ export default function SettingsScreen({ onClose }: { onClose?: () => void }) {
       <FollowListModal mode={reqOpen ? 'requests' : null} ids={user?.followRequests || []} ownerUid={uid} me={user} myUid={uid} onClose={() => setReqOpen(false)} />
       <DataExportModal visible={exportOpen} uid={uid} isDeleting={user?.status === 'deleting'} onClose={() => setExportOpen(false)} />
       <AccountStatusModal visible={statusOpen} uid={uid} onClose={() => setStatusOpen(false)} />
-      <AdditionalFeaturesModal mode={extraMode} uid={uid} user={user} onClose={() => setExtraMode(null)} />
+      <AccountSwitcherModal visible={switcherOpen} onClose={() => setSwitcherOpen(false)} currentUid={uid} />
     </View>
   );
 }
