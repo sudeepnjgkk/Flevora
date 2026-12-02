@@ -1,26 +1,90 @@
-import React, { useState } from 'react';
-import { View, Text, Modal, TouchableOpacity, TextInput, FlatList, Image, Alert, ScrollView, StyleSheet } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { View, Text, Modal, TouchableOpacity, TextInput, FlatList, Image, Alert, ScrollView, StyleSheet, Linking, ActivityIndicator } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { addDoc, collection, doc, updateDoc, arrayUnion, arrayRemove, serverTimestamp } from 'firebase/firestore';
+import { addDoc, collection, doc, updateDoc, arrayUnion, arrayRemove, serverTimestamp, query, orderBy, limit, getDocs } from 'firebase/firestore';
 import { db } from '../config';
 import { BRAND, BRAND_TEXT } from './theme';
 import { DM_CHAT_THEMES, DmChatTheme } from './DmPolishExtras';
+import { isValidHttpUrl } from './storiesCapabilities';
+
+const URL_REGEX = /https?:\/\/[^\s<>"']+/gi;
 
 export function ChatInfoModal({
-  visible, onClose, myUid, me, chatId, convo, otherUser, allUsers = [], msgs, c, chatTheme, onSelectTheme, onLeaveOrDelete,
+  visible, onClose, myUid, me, chatId, convo, otherUser, allUsers = [], msgs, c, chatTheme, onSelectTheme, onJumpToMessage, onLeaveOrDelete,
 }: any) {
   const router = useRouter();
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<'info' | 'members' | 'search' | 'media'>('info');
+  const [mediaSubTab, setMediaSubTab] = useState<'photos' | 'videos' | 'links'>('photos');
   const [editName, setEditName] = useState(convo?.groupName || '');
   const [addMode, setAddMode] = useState(false);
+
+  const [olderMsgs, setOlderMsgs] = useState<any[] | null>(null);
+  const [scanBusy, setScanBusy] = useState(false);
+  const [scanLimitHit, setScanLimitHit] = useState(false);
 
   const isGroup = convo?.type === 'group';
   const isAdmin = isGroup && Array.isArray(convo?.admins) && convo.admins.includes(myUid);
   const isMuted = Boolean(me?.mutedMsgChats?.[otherUser?.id || chatId]);
-  const mediaMsgs = (msgs || []).filter((m: any) => !!m.mediaUrl && m.mediaType !== 'audio' && !m.viewOnce);
-  const searched = search.trim() ? (msgs || []).filter((m: any) => (m.text || '').toLowerCase().includes(search.toLowerCase())) : [];
+
+  const sourceMsgs = useMemo(() => {
+    const base: any[] = Array.isArray(msgs) ? msgs : [];
+    if (!olderMsgs) return base;
+    const seen = new Set(base.map((m) => m.id));
+    return [...base, ...olderMsgs.filter((m) => !seen.has(m.id))];
+  }, [msgs, olderMsgs]);
+
+  const visibleSource = useMemo(
+    () => sourceMsgs.filter((m) => !(Array.isArray(m.deletedFor) && m.deletedFor.includes(myUid))),
+    [sourceMsgs, myUid]
+  );
+
+  const sharedPhotos = useMemo(
+    () => visibleSource.filter((m) => !!m.mediaUrl && m.mediaType === 'image' && !m.viewOnce),
+    [visibleSource]
+  );
+
+  const sharedVideos = useMemo(
+    () => visibleSource.filter((m) => !!m.mediaUrl && m.mediaType === 'video' && !m.viewOnce),
+    [visibleSource]
+  );
+
+  const sharedLinks = useMemo(() => {
+    const seenUrls = new Set<string>();
+    const out: { id: string; msgId: string; url: string; senderName: string }[] = [];
+    for (const m of visibleSource) {
+      if (!m?.text || typeof m.text !== 'string') continue;
+      const matches = m.text.match(URL_REGEX) || [];
+      for (const raw of matches) {
+        if (isValidHttpUrl(raw) && !seenUrls.has(raw)) {
+          seenUrls.add(raw);
+          out.push({ id: `${m.id}_${raw}`, msgId: m.id, url: raw, senderName: m.senderName || 'user' });
+        }
+      }
+    }
+    return out;
+  }, [visibleSource]);
+
+  const searched = search.trim()
+    ? visibleSource.filter((m: any) => (m.text || '').toLowerCase().includes(search.trim().toLowerCase()))
+    : [];
+
+  const scanOlderHistory = async () => {
+    if (!chatId || scanBusy) return;
+    setScanBusy(true);
+    try {
+      const snap = await getDocs(query(collection(db, 'conversations', chatId, 'messages'), orderBy('createdAt', 'desc'), limit(200)));
+      const list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      setOlderMsgs(list);
+      setScanLimitHit(list.length >= 200);
+    } catch {
+      Alert.alert('Search Error', 'Could not load older messages.');
+    } finally {
+      setScanBusy(false);
+    }
+  };
+
   const members = (convo?.participants || []).map((id: string) => (id === myUid ? { id: myUid, ...me } : allUsers.find((u: any) => u.id === id) || { id, username: 'user' }));
   const addCandidates = allUsers.filter((u: any) => !(convo?.participants || []).includes(u.id));
 
@@ -46,7 +110,11 @@ export function ChatInfoModal({
     Alert.alert('Reported', 'Conversation reported for review.');
   };
 
-  return (
+  const handleJump = (msgId: string) => {
+    onClose();
+    onJumpToMessage?.(msgId);
+  };
+    return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
       <View style={[s.wrap, { backgroundColor: c.background }]}>
         <View style={[s.hdr, { borderBottomColor: c.border }]}>
@@ -174,16 +242,80 @@ export function ChatInfoModal({
         {tab === 'search' && (
           <View style={{ flex: 1, padding: 14 }}>
             <TextInput value={search} onChangeText={setSearch} placeholder="Search in conversation..." placeholderTextColor={c.muted} style={[s.inp, { color: c.text, backgroundColor: c.input }]} />
-            <FlatList data={searched} keyExtractor={(i) => i.id} ListEmptyComponent={<Text style={{ color: c.muted, textAlign: 'center', marginTop: 30 }}>{search ? 'No matching messages' : 'Type to search messages'}</Text>} renderItem={({ item }) => (
-              <View style={[s.sRow, { borderBottomColor: c.border }]}><Text style={{ color: c.text }}>{item.text}</Text></View>
-            )} />
+            {!olderMsgs && (
+              <TouchableOpacity onPress={scanOlderHistory} disabled={scanBusy} style={[s.pill, { backgroundColor: c.input, flex: 0, marginBottom: 8 }]}>
+                {scanBusy ? <ActivityIndicator size="small" color={BRAND} /> : <Text style={{ color: c.text, fontWeight: '700', fontSize: 12 }}>Scan Older Messages (Up to 200)</Text>}
+              </TouchableOpacity>
+            )}
+            {!!search.trim() && (
+              <Text style={{ color: c.muted, fontSize: 11, marginBottom: 6 }}>
+                {searched.length} match(es){scanLimitHit ? ' (bounded to recent 200 messages)' : ''}
+              </Text>
+            )}
+            <FlatList
+              data={searched}
+              keyExtractor={(i) => i.id}
+              ListEmptyComponent={<Text style={{ color: c.muted, textAlign: 'center', marginTop: 30 }}>{search ? 'No matching messages' : 'Type to search messages'}</Text>}
+              renderItem={({ item }) => (
+                <TouchableOpacity onPress={() => handleJump(item.id)} style={[s.sRow, { borderBottomColor: c.border }]}>
+                  <Text style={{ color: c.muted, fontSize: 11, fontWeight: '700' }}>@{item.senderName || 'user'}</Text>
+                  <Text style={{ color: c.text, marginTop: 2 }} numberOfLines={2}>{item.text}</Text>
+                </TouchableOpacity>
+              )}
+            />
           </View>
         )}
 
         {tab === 'media' && (
-          <FlatList numColumns={3} data={mediaMsgs} keyExtractor={(i) => i.id} contentContainerStyle={{ padding: 10, gap: 4 }} columnWrapperStyle={{ gap: 4 }} ListEmptyComponent={<Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>No shared media</Text>} renderItem={({ item }) => (
-            <Image source={{ uri: item.mediaType === 'video' ? item.mediaUrl.replace(/\.mp4.*$/, '.jpg') : item.mediaUrl }} style={{ width: '32.5%', height: 120, borderRadius: 8 }} />
-          )} />
+          <View style={{ flex: 1 }}>
+            <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 12, marginBottom: 8 }}>
+              {(['photos', 'videos', 'links'] as const).map((mt) => (
+                <TouchableOpacity key={mt} onPress={() => setMediaSubTab(mt)} style={[s.pill, { backgroundColor: mediaSubTab === mt ? BRAND : c.input }]}>
+                  <Text style={{ color: mediaSubTab === mt ? BRAND_TEXT : c.text, fontWeight: '800', fontSize: 12, textTransform: 'capitalize' }}>
+                    {mt} ({mt === 'photos' ? sharedPhotos.length : mt === 'videos' ? sharedVideos.length : sharedLinks.length})
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {mediaSubTab === 'links' ? (
+              <FlatList
+                data={sharedLinks}
+                keyExtractor={(i) => i.id}
+                contentContainerStyle={{ paddingHorizontal: 14 }}
+                ListEmptyComponent={<Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>No shared links</Text>}
+                renderItem={({ item }) => (
+                  <View style={[s.sRow, { borderBottomColor: c.border, flexDirection: 'row', alignItems: 'center', gap: 10 }]}>
+                    <TouchableOpacity style={{ flex: 1 }} onPress={() => isValidHttpUrl(item.url) && Linking.openURL(item.url)}>
+                      <Text style={{ color: c.muted, fontSize: 11, fontWeight: '700' }}>@{item.senderName}</Text>
+                      <Text style={{ color: '#3B82F6', fontWeight: '700', fontSize: 13 }} numberOfLines={1}>{item.url}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity onPress={() => handleJump(item.msgId)} style={{ padding: 6 }}>
+                      <Ionicons name="chatbubble-ellipses-outline" size={18} color={c.text} />
+                    </TouchableOpacity>
+                  </View>
+                )}
+              />
+            ) : (
+              <FlatList
+                key={mediaSubTab}
+                numColumns={3}
+                data={mediaSubTab === 'photos' ? sharedPhotos : sharedVideos}
+                keyExtractor={(i) => i.id}
+                contentContainerStyle={{ padding: 10, gap: 4 }}
+                columnWrapperStyle={{ gap: 4 }}
+                ListEmptyComponent={<Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>No shared {mediaSubTab}</Text>}
+                renderItem={({ item }) => (
+                  <TouchableOpacity onPress={() => handleJump(item.id)} style={{ width: '32.5%', height: 120, borderRadius: 8, overflow: 'hidden', backgroundColor: '#111' }}>
+                    <Image source={{ uri: item.mediaType === 'video' ? item.mediaUrl.replace(/\.mp4.*$/, '.jpg') : item.mediaUrl }} style={{ width: '100%', height: '100%' }} />
+                    {item.mediaType === 'video' && (
+                      <Ionicons name="play-circle" size={26} color="#fff" style={{ position: 'absolute', alignSelf: 'center', top: '38%' }} />
+                    )}
+                  </TouchableOpacity>
+                )}
+              />
+            )}
+          </View>
         )}
       </View>
     </Modal>
@@ -204,3 +336,4 @@ const s = StyleSheet.create({
   inp: { borderRadius: 12, padding: 12, marginBottom: 10 },
   sRow: { paddingVertical: 10, borderBottomWidth: 0.5 },
 });
+                                                                                       
