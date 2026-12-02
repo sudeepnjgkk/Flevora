@@ -116,6 +116,7 @@ export function DmMediaPickerModal({
   const favStickerIds = prefs?.favStickers || [];
   const favTrackIds = new Set((prefs?.favTracks || []).map((t) => t.id));
   const displayTracks = musicFilter === 'recent' ? (prefs?.recentTracks || []) : musicFilter === 'favorites' ? (prefs?.favTracks || []) : tracks;
+  const activeHistory = prefs?.searchHistory?.[tab] || [];
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={closeSafe}>
@@ -141,6 +142,16 @@ export function DmMediaPickerModal({
             placeholderTextColor={c.muted}
             style={[s.inp, { backgroundColor: c.input, color: c.text }]}
           />
+
+          {!query.trim() && activeHistory.length > 0 && (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6, marginTop: 8 }} style={{ maxHeight: 30 }}>
+              {activeHistory.map((h) => (
+                <TouchableOpacity key={h} onPress={() => setQuery(h)} style={[s.subTab, { backgroundColor: c.input }]}>
+                  <Text style={{ color: c.muted, fontSize: 11, fontWeight: '700' }}>🕒 {h}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          )}
 
           {tab === 'stickers' && (
             <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
@@ -302,4 +313,3 @@ const s = StyleSheet.create({
   art: { width: 42, height: 42, borderRadius: 8 },
   sendBtn: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
 });
-                                                                                
