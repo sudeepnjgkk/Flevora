@@ -58,8 +58,21 @@ export async function fetchUserPostsPage(
     ? query(collection(db, 'posts'), where('uid', '==', targetUid), orderBy('createdAt', 'desc'), startAfter(cursor), limit(pageSize))
     : query(collection(db, 'posts'), where('uid', '==', targetUid), orderBy('createdAt', 'desc'), limit(pageSize));
   const snap = await getDocs(qRef);
+  let items = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((p: any) => !p.isDeleted && p.status !== 'deleted');
+
+  if (!cursor && targetUid) {
+    try {
+      const collabSnap = await getDocs(query(collection(db, 'posts'), where('collaborators', 'array-contains', targetUid), limit(25)));
+      const seen = new Set(items.map((x: any) => x.id));
+      const collabItems = collabSnap.docs
+        .map((d) => ({ id: d.id, ...d.data() }))
+        .filter((p: any) => !seen.has(p.id) && !p.isDeleted && p.status !== 'deleted' && !p.isArchived);
+      items = [...items, ...collabItems].sort((a: any, b: any) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
+    } catch {}
+  }
+
   return {
-    items: snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((p: any) => !p.isDeleted && p.status !== 'deleted'),
+    items,
     lastDoc: snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null,
     hasMore: snap.docs.length === pageSize,
   };
@@ -118,11 +131,11 @@ export async function respondFollowRequest(myUid: string, requesterUid: string, 
   if (accept) {
     await updateDoc(doc(db, 'users', myUid), { followers: arrayUnion(requesterUid) });
     await updateDoc(doc(db, 'users', requesterUid), { following: arrayUnion(myUid) });
-    const mySnap = await getDoc(doc(db, 'users', myUid));
+    const me = await getDoc(doc(db, 'users', myUid));
     await addDoc(collection(db, 'notifications'), {
       toUid: requesterUid,
       fromUid: myUid,
-      fromUsername: mySnap.data()?.username || 'user',
+      fromUsername: me.data()?.username || 'user',
       type: 'follow',
       message: 'accepted your follow request.',
       read: false,
@@ -131,28 +144,29 @@ export async function respondFollowRequest(myUid: string, requesterUid: string, 
   }
 }
 
-export async function fetchUserStories(uid: string): Promise<any[]> {
-  const snap = await getDocs(query(collection(db, 'stories'), where('uid', '==', uid), limit(30)));
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+export async function blockOrUnblockUser(myUid: string, targetUid: string, block: boolean) {
+  await updateDoc(doc(db, 'users', myUid), {
+    blockedUsers: block ? arrayUnion(targetUid) : arrayRemove(targetUid),
+  });
+  if (block) {
+    await updateDoc(doc(db, 'users', myUid), {
+      following: arrayRemove(targetUid),
+      followers: arrayRemove(targetUid),
+    }).catch(() => {});
+    await updateDoc(doc(db, 'users', targetUid), {
+      following: arrayRemove(myUid),
+      followers: arrayRemove(myUid),
+    }).catch(() => {});
+  }
 }
 
-export function computeRealInsights(posts: any[], user: any) {
-  let totalLikes = 0;
-  let totalViews = 0;
-  let totalComments = 0;
-  let reelsCount = 0;
-  posts.forEach((p) => {
-    totalLikes += Array.isArray(p.likes) ? p.likes.length : 0;
-    totalViews += typeof p.views === 'number' ? p.views : 0;
-    totalComments += typeof p.commentsCount === 'number' ? p.commentsCount : 0;
-    if (p.mediaType === 'video') reelsCount += 1;
+export async function muteOrRestrictUser(
+  myUid: string,
+  targetUid: string,
+  field: 'mutedUsers' | 'restrictedUsers',
+  enable: boolean
+) {
+  await updateDoc(doc(db, 'users', myUid), {
+    [field]: enable ? arrayUnion(targetUid) : arrayRemove(targetUid),
   });
-  return {
-    postsCount: posts.length,
-    reelsCount,
-    totalLikes,
-    totalViews,
-    totalComments,
-    followersCount: Array.isArray(user?.followers) ? user.followers.length : 0,
-  };
 }
