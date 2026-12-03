@@ -338,7 +338,7 @@ export function CommentModal({ postId, post, onClose }: { postId: string | null;
 
   return (
     <Modal visible={!!postId} animationType="slide" transparent onRequestClose={onClose}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={s.backdrop}>
+      <KeyboardAvoidingView behavior="padding" style={s.backdrop}>
         <TouchableOpacity style={{ flex: 1 }} activeOpacity={1} onPress={onClose} />
         <View style={[s.sheet, { backgroundColor: c.card }]}>
           <View style={[s.hdr, { borderBottomColor: c.border }]}>
