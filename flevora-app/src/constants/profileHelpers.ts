@@ -170,3 +170,9 @@ export async function muteOrRestrictUser(
     [field]: enable ? arrayUnion(targetUid) : arrayRemove(targetUid),
   });
 }
+
+export async function fetchUserStories(uid: string): Promise<any[]> {
+  if (!uid) return [];
+  const snap = await getDocs(query(collection(db, 'stories'), where('uid', '==', uid), limit(30)));
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+}
