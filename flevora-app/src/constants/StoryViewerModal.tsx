@@ -5,7 +5,7 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { VideoView, useVideoPlayer } from 'expo-video';
-import { useAudioPlayer } from 'expo-audio';
+import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import { useRouter } from 'expo-router';
 import { doc, updateDoc, deleteDoc, addDoc, setDoc, collection, onSnapshot, arrayUnion, arrayRemove, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../config';
@@ -53,18 +53,40 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
   const isOwn = story?.uid === uid;
   const musicData = story?.musicTrack || (Array.isArray(story?.stickers) ? story.stickers.find((st: any) => st.type === 'music')?.data : null);
 
-  const player = useVideoPlayer(visible && story?.mediaType === 'video' ? story.mediaUrl : '', (p) => {
+  const player = useVideoPlayer('', (p) => {
     p.loop = true;
     p.muted = muted;
-    if (visible && story?.mediaType === 'video') p.play();
   });
 
-  const musicPlayer = useAudioPlayer(visible && musicData?.streamUrl ? musicData.streamUrl : '');
+  const musicPlayer = useAudioPlayer('');
 
-  useEffect(() => { player.muted = muted; }, [muted, player]);
   useEffect(() => {
-    if (!visible || story?.mediaType !== 'video' || paused || showMore || showActivity || showComments) player.pause();
-    else player.play();
+    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!visible || story?.mediaType !== 'video' || !story?.mediaUrl) {
+      try { player.pause(); } catch {}
+      return;
+    }
+    try {
+      player.replace(story.mediaUrl);
+      player.loop = true;
+      player.muted = muted;
+      if (!paused) player.play();
+    } catch {}
+  }, [visible, story?.id, story?.mediaUrl, story?.mediaType]);
+
+  useEffect(() => {
+    try { player.muted = muted; } catch {}
+  }, [muted, player]);
+
+  useEffect(() => {
+    if (!visible || story?.mediaType !== 'video' || paused || showMore || showActivity || showComments) {
+      try { player.pause(); } catch {}
+    } else {
+      try { player.play(); } catch {}
+    }
   }, [visible, story?.id, paused, showMore, showActivity, showComments]);
 
   useEffect(() => {
@@ -74,6 +96,7 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
       return;
     }
     try {
+      musicPlayer.replace({ uri: musicData.streamUrl });
       musicPlayer.loop = true;
       if (musicData.startSec) { try { musicPlayer.seekTo(musicData.startSec); } catch {} }
       musicPlayer.play();
@@ -120,8 +143,7 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
     }, 100);
     return () => clearInterval(timer);
   }, [visible, idx, story?.id, paused, showMore, showActivity, showComments, showShare, showHL, showMention, showSettings, showNew]);
-
-  if (!visible || !story) return null;
+    if (!visible || !story) return null;
   const liked = (story.likes || []).includes(uid);
   const replyPolicy = owner?.storySettings?.replies || 'Everyone';
   const canReply = replyPolicy === 'Everyone' || (replyPolicy === 'People you follow' && Array.isArray(owner?.following) && owner.following.includes(uid));
@@ -231,7 +253,7 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
         </View>
 
         {Array.isArray(story.stickers) && story.stickers.map((st: any) => (
-          <View key={st.id} style={{ position: 'absolute', top: st.y || 180, left: st.x || 40, zIndex: 25 }}>
+          <View key={st.id} style={{ position: 'absolute', top: st.y || 180, left: st.x || 40, zIndex: 25, transform: [{ scale: st.scale || 1 }] }}>
             <StoryStickerOverlay story={story} sticker={st} myUid={uid} isOwner={isOwn} onAddYours={(prompt) => { setAddYoursPrompt(prompt); setShowNew(true); }} />
           </View>
         ))}
@@ -319,4 +341,3 @@ const s = StyleSheet.create({
   cSheet: { backgroundColor: '#fff', height: '55%', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16 },
   cInp: { flex: 1, backgroundColor: '#F3F4F6', borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
 });
-                                                                                                                                                                  
