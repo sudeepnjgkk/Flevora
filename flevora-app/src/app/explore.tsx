@@ -407,6 +407,30 @@ export default function ExploreScreen() {
             <FlatList data={matchedPlaces} keyExtractor={(i) => i.place} renderItem={({ item }) => <TouchableOpacity style={styles.sugRow} onPress={() => openPlaceView(item.place)}><View style={styles.sugLeft}><Ionicons name="location-outline" size={22} color={BRAND} /><View><Text style={{ color: c.text, fontWeight: '700' }}>{item.place}</Text><Text style={{ color: c.muted, fontSize: 12 }}>{item.count} posts</Text></View></View></TouchableOpacity>} />
           ) : (
             <FlatList
+              data={matchedPosts}
+              numColumns={3}
+              keyExtractor={(i) => i.id}
+              ListHeaderComponent={matchedAccounts.length > 0 ? (
+                <View style={{ paddingBottom: 8 }}>
+                  {matchedAccounts.slice(0, 3).map((u) => (
+                    <AccountRow key={u.id} user={u} me={me} myUid={myUid} onPressProfile={() => router.navigate(`/user/${u.id}` as any)} onToggleFollow={() => toggleFollowUser(u, me, myUid)} />
+                  ))}
+                </View>
+              ) : undefined}
+              ListEmptyComponent={matchedAccounts.length === 0 ? <Text style={[styles.emptyTxt, { color: c.muted }]}>No results found.</Text> : null}
+              renderItem={({ item }) => <ExploreTile item={item} onPress={() => setSelectedPost(item)} />}
+            />
+          )}
+        </View>
+      ) : exploreLoading ? (
+        <ExploreSkeleton />
+      ) : exploreError ? (
+        <View style={styles.center}>
+          <Text style={{ color: c.muted, marginBottom: 10 }}>{exploreError}</Text>
+          <TouchableOpacity onPress={() => loadInitialExplore(feedTab)} style={[styles.retryBtn, { backgroundColor: BRAND }]}><Text style={{ color: BRAND_TEXT, fontWeight: '700' }}>Retry</Text></TouchableOpacity>
+        </View>
+      ) : (
+        <FlatList
           data={authorizedExplorePosts} numColumns={3} keyExtractor={(i) => i.id} onEndReached={loadMoreExplore} onEndReachedThreshold={0.4}
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadInitialExplore(feedTab); }} tintColor={BRAND} />}
           ListHeaderComponent={
