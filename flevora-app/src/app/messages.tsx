@@ -1,15 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, FlatList, Image, StyleSheet, ScrollView, ActivityIndicator, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useLocalSearchParams } from 'expo-router';
-import { signOut } from 'firebase/auth';
 import { collection, query, where, orderBy, limit, onSnapshot, doc, addDoc, setDoc, updateDoc, arrayUnion, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../config';
 import { useTheme, BRAND, BRAND_TEXT } from '../constants/theme';
 import { useLang } from '../constants/i18n';
 import { dmT, formatMsgTime } from '../constants/dmCapabilities';
-import { AccountSwitcherModal, SelectMoreModal, NewChatModal } from '../constants/DmModals';
+import { SelectMoreModal, NewChatModal } from '../constants/DmModals';
+import { AccountSwitcherModal } from '../constants/AccountSwitcherModal';
 import { NoteModal, NoteDetailModal, canSeeNote } from '../constants/NoteModal';
 import { DmChatRoom } from '../constants/DmChatRoom';
 import { DmRequestsView } from '../constants/DmRequestsView';
@@ -27,7 +26,6 @@ export default function MessagesScreen() {
   const [convos, setConvos] = useState<any[]>([]);
   const [notesMap, setNotesMap] = useState<Record<string, any>>({});
   const [loading, setLoading] = useState(true);
-  const [accounts, setAccounts] = useState<any[]>([]);
   const [search, setSearch] = useState('');
   const [tab, setTab] = useState<'all' | 'primary' | 'general'>('all');
   const [inReq, setInReq] = useState(false);
@@ -49,11 +47,7 @@ export default function MessagesScreen() {
     const u1 = onSnapshot(collection(db, 'users'), (s) => setUsers(s.docs.map((d) => ({ id: d.id, ...d.data() })).filter((u) => u.id !== myUid)), () => {});
     const u2 = onSnapshot(doc(db, 'users', myUid), (s) => {
       if (!s.exists()) return;
-      const d = s.data(); setMe(d);
-      AsyncStorage.getItem('flevora_accounts').then((raw) => {
-        const next = [{ uid: myUid, username: d.username, photoUrl: d.photoUrl || d.avatar }, ...(raw ? JSON.parse(raw) : []).filter((a: any) => a.uid !== myUid)].slice(0, 5);
-        setAccounts(next); AsyncStorage.setItem('flevora_accounts', JSON.stringify(next));
-      });
+      setMe(s.data());
     }, () => {});
     const u3 = onSnapshot(query(collection(db, 'conversations'), where('participants', 'array-contains', myUid)), (s) => {
       setConvos(s.docs.map((d) => ({ id: d.id, ...d.data() })));
@@ -73,7 +67,8 @@ export default function MessagesScreen() {
       setMsgs(s.docs.map((d) => ({ id: d.id, ...d.data() })));
     }, () => {});
   }, [activeChat?.chatId, myUid, msgLimit]);
-    const isOnline = (u: any) => me?.showOnline !== false && u?.showOnline !== false && (u?.isOnline || (u?.lastSeen?.toDate ? Date.now() - u.lastSeen.toDate().getTime() < 300000 : false));
+
+  const isOnline = (u: any) => me?.showOnline !== false && u?.showOnline !== false && (u?.isOnline || (u?.lastSeen?.toDate ? Date.now() - u.lastSeen.toDate().getTime() < 300000 : false));
   const cats = me?.chatCategories || {}, hidden = me?.hiddenChats || [], pinned = me?.pinnedChats || {}, following = me?.following || [], spam = me?.spamChats || [];
   const uMap = Object.fromEntries(users.map((u) => [u.id, u]));
 
@@ -138,8 +133,7 @@ export default function MessagesScreen() {
     }
     setActiveChat({ chatId: cid, targetUid, targetName: uname });
   };
-
-  if (activeChat) {
+    if (activeChat) {
     const liveConvo = convos.find((cv) => cv.id === activeChat.chatId) || activeChat.convo;
     return (
       <DmChatRoom
@@ -257,7 +251,7 @@ export default function MessagesScreen() {
         />
       )}
 
-      <AccountSwitcherModal visible={modals.acc} accounts={accounts} currentUid={myUid} c={c} onClose={() => setModals((m) => ({ ...m, acc: false }))} onAdd={() => signOut(auth)} />
+      <AccountSwitcherModal visible={modals.acc} currentUid={myUid} onClose={() => setModals((m) => ({ ...m, acc: false }))} />
       <SelectMoreModal visible={modals.more} c={c} onClose={() => setModals((m) => ({ ...m, more: false }))} onAction={handleMore} />
       <NewChatModal visible={modals.newChat} users={users} c={c} onClose={() => setModals((m) => ({ ...m, newChat: false }))} onPick={(u: any) => { setActiveChat({ chatId: [myUid, u.id].sort().join('_'), targetUid: u.id, targetName: u.username }); setModals((m) => ({ ...m, newChat: false })); }} onCreateGroup={createGroup} />
       <NoteModal visible={modals.note} me={me} users={users} activeNote={myNoteActive ? myNote : null} onClose={() => setModals((m) => ({ ...m, note: false }))} />
@@ -280,4 +274,4 @@ const s = StyleSheet.create({
   chatRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 },
   chatAv: { width: 48, height: 48, borderRadius: 24 },
 });
-                                     
+                                                                                                                                                                                                       
