@@ -38,14 +38,14 @@ const formatTime = (ts: any) => {
 
 function PostVideo({
   uri, posterUri, mediaHeight, active, isNext, focused, appActive, autoplayAllowed, preferLite,
-  tapToPlayLabel, errorLabel, retryLabel, onOpenReel, onDoubleTap,
+  muted, onToggleMute, tapToPlayLabel, errorLabel, retryLabel, onOpenReel, onDoubleTap,
 }: {
   uri: string; posterUri: string; mediaHeight: number; active: boolean; isNext: boolean; focused: boolean;
   appActive: boolean; autoplayAllowed: boolean; preferLite: boolean;
+  muted: boolean; onToggleMute: () => void;
   tapToPlayLabel: string; errorLabel: string; retryLabel: string;
   onOpenReel: () => void; onDoubleTap: () => void;
 }) {
-  const [muted, setMuted] = useState(false);
   const [manualStarted, setManualStarted] = useState(false);
   const [buffering, setBuffering] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -124,12 +124,13 @@ function PostVideo({
         </View>
       )}
 
-      <TouchableOpacity onPress={() => setMuted((m) => !m)} style={s.volBtn} hitSlop={10}>
+      <TouchableOpacity onPress={onToggleMute} style={s.volBtn} hitSlop={10}>
         <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={17} color="#fff" />
       </TouchableOpacity>
     </View>
   );
 }
+
 export default function HomeScreen() {
   const router = useRouter();
   const { c } = useTheme();
@@ -138,6 +139,7 @@ export default function HomeScreen() {
   const uid = auth.currentUser?.uid || '';
   const [focused, setFocused] = useState(true);
   const [appActive, setAppActive] = useState(true);
+  const [feedMuted, setFeedMuted] = useState(false);
   const [posts, setPosts] = useState<any[]>([]);
   const [stories, setStories] = useState<any[]>([]);
   const [userMap, setUserMap] = useState<Record<string, any>>({});
@@ -185,8 +187,7 @@ export default function HomeScreen() {
     }, () => {});
     return () => { u1(); u2(); u3(); };
   }, [uid, limitCount]);
-
-  const toggleLike = (post: any, forceLike = false) => {
+    const toggleLike = (post: any, forceLike = false) => {
     const prevLikes: string[] = Array.isArray(post.likes) ? post.likes : [];
     togglePostLike({
       post, myUid: uid, me, targetUser: userMap[post.uid], forceLike,
@@ -210,6 +211,12 @@ export default function HomeScreen() {
       },
       onRollback: () => setMe((prev: any) => (prev ? { ...prev, savedPosts: prevSaved } : prev)),
     });
+  };
+
+  const openUserProfile = (targetUid: string) => {
+    if (!targetUid) return;
+    if (targetUid === uid) router.push('/profile' as any);
+    else router.push(`/user/${targetUid}` as any);
   };
 
   const onView = useRef(({ viewableItems }: any) => { if (viewableItems[0]?.item?.id) setActiveId(viewableItems[0].item.id); }).current;
@@ -242,7 +249,7 @@ export default function HomeScreen() {
 
   const accountSheetItems: SheetActionItem[] = accountMenu ? [
     ...(accountMenu.stories.length > 0 ? [{ key: 'story', label: 'View Story', icon: 'radio-button-on-outline' as const, onPress: () => setStoryList(accountMenu.stories) }] : []),
-    { key: 'profile', label: 'View Profile', icon: 'person-outline', onPress: () => router.push(`/user/${accountMenu.targetUid}` as any) },
+    { key: 'profile', label: 'View Profile', icon: 'person-outline', onPress: () => openUserProfile(accountMenu.targetUid) },
     ...(accountMenu.targetUid !== uid ? [{
       key: 'mute',
       label: Array.isArray(me?.mutedUsers) && me.mutedUsers.includes(accountMenu.targetUid) ? 'Unmute Account' : 'Mute Account',
@@ -278,7 +285,7 @@ export default function HomeScreen() {
         {tagsVisible && tags.map((tg) => (
           <TouchableOpacity
             key={`${tg.uid}_${tg.slideIdx}`}
-            onPress={() => router.push(`/user/${tg.uid}` as any)}
+            onPress={() => openUserProfile(tg.uid)}
             style={[s.floatingTag, { left: `${Math.round(tg.x * 100)}%`, top: `${Math.round(tg.y * 100)}%` }]}
           >
             <Text style={{ color: '#fff', fontSize: 11, fontWeight: '800' }}>@{tg.username}</Text>
@@ -339,17 +346,17 @@ export default function HomeScreen() {
 
                 <View style={s.rowHead}>
                   <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
-                    <TouchableOpacity onPress={() => (hasStory ? setStoryList(userStories) : router.push(`/user/${item.uid}` as any))} onLongPress={() => setAccountMenu({ targetUid: item.uid, stories: userStories })} style={[s.avRing, { borderColor: hasStory ? NEON.pink : 'transparent' }]}>
+                    <TouchableOpacity onPress={() => (hasStory ? setStoryList(userStories) : openUserProfile(item.uid))} onLongPress={() => setAccountMenu({ targetUid: item.uid, stories: userStories })} style={[s.avRing, { borderColor: hasStory ? NEON.pink : 'transparent' }]}>
                       {dp ? <Image source={{ uri: dp }} style={s.av} /> : <View style={[s.av, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}><Ionicons name="person" size={18} color={BRAND_TEXT} /></View>}
                     </TouchableOpacity>
                     <View style={{ flex: 1 }}>
                       <View style={{ flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4 }}>
-                        <TouchableOpacity onPress={() => router.push(`/user/${item.uid}` as any)} style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
+                        <TouchableOpacity onPress={() => openUserProfile(item.uid)} style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
                           <Text style={{ color: c.text, fontWeight: '700', fontSize: 14 }}>@{uname}</Text>
                           {owner?.verified && <Ionicons name="checkmark-circle" size={14} color="#3B82F6" />}
                         </TouchableOpacity>
                         {collabs.map((co) => (
-                          <TouchableOpacity key={co.id} onPress={() => router.push(`/user/${co.id}` as any)}>
+                          <TouchableOpacity key={co.id} onPress={() => openUserProfile(co.id)}>
                             <Text style={{ color: c.text, fontWeight: '700', fontSize: 14 }}>& @{co.username}</Text>
                           </TouchableOpacity>
                         ))}
@@ -376,6 +383,8 @@ export default function HomeScreen() {
                           appActive={appActive}
                           autoplayAllowed={policy.autoplayAllowed}
                           preferLite={policy.preferLiteQuality}
+                          muted={feedMuted}
+                          onToggleMute={() => setFeedMuted((m) => !m)}
                           tapToPlayLabel={VL.tapToPlay}
                           errorLabel={VL.videoFailed}
                           retryLabel={VL.retry}
@@ -398,6 +407,8 @@ export default function HomeScreen() {
                     appActive={appActive}
                     autoplayAllowed={policy.autoplayAllowed}
                     preferLite={policy.preferLiteQuality}
+                    muted={feedMuted}
+                    onToggleMute={() => setFeedMuted((m) => !m)}
                     tapToPlayLabel={VL.tapToPlay}
                     errorLabel={VL.videoFailed}
                     retryLabel={VL.retry}
@@ -430,7 +441,7 @@ export default function HomeScreen() {
                       authorUsername={uname}
                       caption={item.caption}
                       userMap={userMap}
-                      onOpenUser={(targetUid) => router.push(`/user/${targetUid}` as any)}
+                      onOpenUser={openUserProfile}
                       onOpenTag={(tag) => router.navigate({ pathname: '/explore', params: { q: tag } } as any)}
                     />
                   )}
