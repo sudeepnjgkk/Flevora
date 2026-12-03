@@ -3,7 +3,7 @@ import {
   Modal, View, Text, TouchableOpacity, TextInput, ScrollView, StyleSheet, Alert, Linking, Image, ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { useAudioPlayer } from 'expo-audio';
+import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import { useRouter } from 'expo-router';
 import { doc, updateDoc, arrayUnion } from 'firebase/firestore';
 import { db } from '../config';
@@ -26,8 +26,16 @@ export interface StoryStickerItem {
   type: StickerType;
   x: number;
   y: number;
+  scale?: number;
   data: Record<string, any>;
 }
+
+const STICKER_THEMES = [
+  { bg: '#FFFFFF', fg: '#111827', sub: '#4B5563', chipBg: '#F3F4F6' },
+  { bg: '#111827', fg: '#FFFFFF', sub: '#D1D5DB', chipBg: '#1F2937' },
+  { bg: BRAND, fg: BRAND_TEXT, sub: '#1F2937', chipBg: 'rgba(0,0,0,0.12)' },
+  { bg: 'rgba(0,0,0,0.62)', fg: '#FFFFFF', sub: '#E5E7EB', chipBg: 'rgba(255,255,255,0.18)' },
+];
 
 export function StickerPickerModal({
   visible, capabilities, allUsers, myUid, initialTab, dataSaver = false, onSelect, onClose,
@@ -58,7 +66,11 @@ export function StickerPickerModal({
   const [clipStart, setClipStart] = useState(0);
   const [musicFilter, setMusicFilter] = useState<'trending' | 'original' | 'recent' | 'favorites'>('trending');
 
-  const previewPlayer = useAudioPlayer(previewTrack?.streamUrl || '');
+  const previewPlayer = useAudioPlayer('');
+
+  useEffect(() => {
+    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!visible) {
@@ -71,10 +83,17 @@ export function StickerPickerModal({
   }, [visible, initialTab, myUid]);
 
   useEffect(() => {
-    if (!previewTrack) return;
-    try { previewPlayer.play(); } catch {}
+    if (!previewTrack?.streamUrl) {
+      try { previewPlayer.pause(); } catch {}
+      return;
+    }
+    try {
+      previewPlayer.replace({ uri: previewTrack.streamUrl });
+      previewPlayer.loop = true;
+      previewPlayer.play();
+    } catch {}
     return () => { try { previewPlayer.pause(); } catch {} };
-  }, [previewTrack?.id]);
+  }, [previewTrack?.id, previewTrack?.streamUrl]);
 
   const abortRef = useRef<AbortController | null>(null);
 
@@ -140,7 +159,14 @@ export function StickerPickerModal({
   };
 
   const addSticker = (type: StickerType, data: Record<string, any>) => {
-    onSelect({ id: `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`, type, x: 40, y: 180, data });
+    onSelect({
+      id: `st_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      type,
+      x: 40,
+      y: 180,
+      scale: 1,
+      data: { themeIdx: 0, musicStyle: 'card', ...data },
+    });
     reset();
     onClose();
   };
@@ -510,22 +536,24 @@ export function StickerPickerModal({
 }
 
 export function StoryStickerOverlay({
-  story, sticker, myUid, isOwner, onAddYours,
+  story, sticker, myUid, isOwner, previewOnly = false, onAddYours,
 }: {
-  story: any; sticker: StoryStickerItem; myUid: string; isOwner: boolean; onAddYours?: (prompt: string) => void;
+  story: any; sticker: StoryStickerItem; myUid: string; isOwner: boolean; previewOnly?: boolean; onAddYours?: (prompt: string) => void;
 }) {
   const router = useRouter();
   const [qText, setQText] = useState('');
   const votes: Record<string, number> = story?.stickerVotes?.[sticker.id] || {};
   const myVote = myUid ? votes[myUid] : undefined;
+  const themeIdx = Number(sticker.data?.themeIdx || 0) % STICKER_THEMES.length;
+  const th = STICKER_THEMES[themeIdx];
 
   const castVote = async (idx: number) => {
-    if (!myUid || myVote !== undefined) return;
+    if (previewOnly || !myUid || myVote !== undefined || !story?.id) return;
     await updateDoc(doc(db, 'stories', story.id), { [`stickerVotes.${sticker.id}.${myUid}`]: idx }).catch(() => {});
   };
 
   const sendQuestion = async () => {
-    if (!myUid || !qText.trim()) return;
+    if (previewOnly || !myUid || !qText.trim() || !story?.id) return;
     await updateDoc(doc(db, 'stories', story.id), {
       questionResponses: arrayUnion({ id: `qr_${Date.now()}`, uid: myUid, text: qText.trim(), createdAt: Date.now() }),
     }).catch(() => {});
@@ -535,9 +563,9 @@ export function StoryStickerOverlay({
 
   if (sticker.type === 'sticker') {
     return (
-      <View style={[s.flBadge, { backgroundColor: sticker.data.bg || '#FFF' }]}>
+      <View style={[s.flBadge, { backgroundColor: themeIdx === 0 ? (sticker.data.bg || '#FFF') : th.bg }]}>
         <Text style={{ fontSize: 22 }}>{sticker.data.emoji || '✨'}</Text>
-        <Text style={{ color: sticker.data.fg || '#111', fontWeight: '900', fontSize: 14 }}>{sticker.data.label}</Text>
+        <Text style={{ color: themeIdx === 0 ? (sticker.data.fg || '#111') : th.fg, fontWeight: '900', fontSize: 14 }}>{sticker.data.label}</Text>
       </View>
     );
   }
@@ -550,10 +578,35 @@ export function StoryStickerOverlay({
     );
   }
   if (sticker.type === 'music') {
+    const mStyle = sticker.data?.musicStyle || 'card';
+    if (mStyle === 'vinyl') {
+      return (
+        <View style={[s.musicVinyl, { backgroundColor: th.bg }]}>
+          {sticker.data.artworkUrl ? (
+            <Image source={{ uri: sticker.data.artworkUrl }} style={{ width: 52, height: 52, borderRadius: 26, borderWidth: 2, borderColor: th.fg }} />
+          ) : (
+            <View style={{ width: 52, height: 52, borderRadius: 26, backgroundColor: BRAND, alignItems: 'center', justifyContent: 'center' }}>
+              <Ionicons name="disc" size={28} color={BRAND_TEXT} />
+            </View>
+          )}
+          <Text style={{ color: th.fg, fontWeight: '800', fontSize: 12, marginTop: 4 }} numberOfLines={1}>{sticker.data.title}</Text>
+          <Text style={{ color: th.sub, fontSize: 10 }} numberOfLines={1}>{sticker.data.artist}</Text>
+        </View>
+      );
+    }
+    if (mStyle === 'pill') {
+      return (
+        <View style={[s.pill, { backgroundColor: th.bg }]}>
+          <Ionicons name="musical-notes" size={14} color={th.fg} />
+          <Text style={[s.pillTxt, { color: th.fg, maxWidth: 190 }]} numberOfLines={1}>{sticker.data.title} • {sticker.data.artist}</Text>
+        </View>
+      );
+    }
     return (
       <TouchableOpacity
-        style={s.musicCard}
-        onPress={() => isValidHttpUrl(sticker.data.permalink) && Linking.openURL(sticker.data.permalink)}
+        disabled={previewOnly}
+        style={[s.musicCard, { backgroundColor: th.bg }]}
+        onPress={() => Alert.alert(sticker.data.title || 'Music', `${sticker.data.artist || 'Artist'} • ${sticker.data.provider === 'flevora_original' ? 'Flevora Original Audio' : 'Audius Open Catalog'}`)}
       >
         {sticker.data.artworkUrl ? (
           <Image source={{ uri: sticker.data.artworkUrl }} style={{ width: 38, height: 38, borderRadius: 8 }} />
@@ -563,40 +616,40 @@ export function StoryStickerOverlay({
           </View>
         )}
         <View style={{ flex: 1 }}>
-          <Text style={{ color: '#111', fontWeight: '800', fontSize: 13 }} numberOfLines={1}>{sticker.data.title}</Text>
-          <Text style={{ color: '#4B5563', fontSize: 11 }} numberOfLines={1}>
+          <Text style={{ color: th.fg, fontWeight: '800', fontSize: 13 }} numberOfLines={1}>{sticker.data.title}</Text>
+          <Text style={{ color: th.sub, fontSize: 11 }} numberOfLines={1}>
             {sticker.data.artist} • {sticker.data.provider === 'flevora_original' ? 'Original' : 'Audius'}
           </Text>
         </View>
-        <Ionicons name="volume-high" size={16} color="#111" />
+        <Ionicons name="volume-high" size={16} color={th.fg} />
       </TouchableOpacity>
     );
   }
   if (sticker.type === 'mention') {
     return (
-      <TouchableOpacity style={s.pill} onPress={() => router.push(`/user/${sticker.data.uid}` as any)}>
-        <Text style={s.pillTxt}>@{sticker.data.username}</Text>
+      <TouchableOpacity disabled={previewOnly} style={[s.pill, { backgroundColor: th.bg }]} onPress={() => router.push(`/user/${sticker.data.uid}` as any)}>
+        <Text style={[s.pillTxt, { color: th.fg }]}>@{sticker.data.username}</Text>
       </TouchableOpacity>
     );
   }
   if (sticker.type === 'hashtag') {
     return (
-      <TouchableOpacity style={s.pill} onPress={() => router.push('/explore' as any)}>
-        <Text style={s.pillTxt}>{sticker.data.tag}</Text>
+      <TouchableOpacity disabled={previewOnly} style={[s.pill, { backgroundColor: th.bg }]} onPress={() => router.push('/explore' as any)}>
+        <Text style={[s.pillTxt, { color: th.fg }]}>{sticker.data.tag}</Text>
       </TouchableOpacity>
     );
   }
   if (sticker.type === 'location') {
-    return <View style={s.pill}><Ionicons name="location" size={14} color="#111" /><Text style={s.pillTxt}>{sticker.data.place}</Text></View>;
+    return <View style={[s.pill, { backgroundColor: th.bg }]}><Ionicons name="location" size={14} color={th.fg} /><Text style={[s.pillTxt, { color: th.fg }]}>{sticker.data.place}</Text></View>;
   }
   if (sticker.type === 'datetime') {
-    return <View style={s.pill}><Text style={s.pillTxt}>{sticker.data.label}</Text></View>;
+    return <View style={[s.pill, { backgroundColor: th.bg }]}><Text style={[s.pillTxt, { color: th.fg }]}>{sticker.data.label}</Text></View>;
   }
   if (sticker.type === 'link') {
     return (
-      <TouchableOpacity style={s.pill} onPress={() => isValidHttpUrl(sticker.data.url) && Linking.openURL(sticker.data.url)}>
-        <Ionicons name="link" size={14} color="#2563EB" />
-        <Text style={[s.pillTxt, { color: '#2563EB' }]}>{sticker.data.label}</Text>
+      <TouchableOpacity disabled={previewOnly} style={[s.pill, { backgroundColor: th.bg }]} onPress={() => isValidHttpUrl(sticker.data.url) && Linking.openURL(sticker.data.url)}>
+        <Ionicons name="link" size={14} color={themeIdx === 0 ? '#2563EB' : th.fg} />
+        <Text style={[s.pillTxt, { color: themeIdx === 0 ? '#2563EB' : th.fg }]}>{sticker.data.label}</Text>
       </TouchableOpacity>
     );
   }
@@ -604,16 +657,16 @@ export function StoryStickerOverlay({
     const total = Object.keys(votes).length;
     const opts: string[] = sticker.data.options || ['Yes', 'No'];
     return (
-      <View style={s.card}>
-        <Text style={s.cardQ}>{sticker.data.question}</Text>
+      <View style={[s.card, { backgroundColor: th.bg }]}>
+        <Text style={[s.cardQ, { color: th.fg }]}>{sticker.data.question}</Text>
         {opts.map((opt, idx) => {
           const cnt = Object.values(votes).filter((v) => v === idx).length;
           const pct = total ? Math.round((cnt / total) * 100) : 0;
           const isCorrect = sticker.type === 'quiz' && sticker.data.correctIndex === idx;
           return (
-            <TouchableOpacity key={idx} onPress={() => castVote(idx)} style={[s.optBtn, myVote === idx && { borderColor: BRAND, borderWidth: 2 }]}>
-              <Text style={{ fontWeight: '700', color: '#111', flex: 1 }}>{opt}</Text>
-              {myVote !== undefined && <Text style={{ fontWeight: '800', color: isCorrect ? '#10B981' : '#111' }}>{pct}%</Text>}
+            <TouchableOpacity key={idx} disabled={previewOnly} onPress={() => castVote(idx)} style={[s.optBtn, { backgroundColor: th.chipBg }, myVote === idx && { borderColor: BRAND, borderWidth: 2 }]}>
+              <Text style={{ fontWeight: '700', color: th.fg, flex: 1 }}>{opt}</Text>
+              {myVote !== undefined && <Text style={{ fontWeight: '800', color: isCorrect ? '#10B981' : th.fg }}>{pct}%</Text>}
             </TouchableOpacity>
           );
         })}
@@ -623,13 +676,13 @@ export function StoryStickerOverlay({
   if (sticker.type === 'question') {
     const resps: any[] = Array.isArray(story?.questionResponses) ? story.questionResponses : [];
     return (
-      <View style={s.card}>
-        <Text style={s.cardQ}>{sticker.data.prompt}</Text>
-        {isOwner ? (
-          <Text style={{ color: '#4B5563', fontSize: 12, textAlign: 'center' }}>{resps.length} private responses (view in Activity)</Text>
+      <View style={[s.card, { backgroundColor: th.bg }]}>
+        <Text style={[s.cardQ, { color: th.fg }]}>{sticker.data.prompt}</Text>
+        {isOwner || previewOnly ? (
+          <Text style={{ color: th.sub, fontSize: 12, textAlign: 'center' }}>{previewOnly ? 'Type something...' : `${resps.length} private responses (view in Activity)`}</Text>
         ) : (
           <View style={{ flexDirection: 'row', gap: 6 }}>
-            <TextInput value={qText} onChangeText={setQText} placeholder="Type reply..." style={s.qInp} />
+            <TextInput value={qText} onChangeText={setQText} placeholder="Type reply..." placeholderTextColor={th.sub} style={[s.qInp, { backgroundColor: th.chipBg, color: th.fg }]} />
             <TouchableOpacity onPress={sendQuestion} style={[s.qSend, { backgroundColor: BRAND }]}><Ionicons name="send" size={14} color={BRAND_TEXT} /></TouchableOpacity>
           </View>
         )}
@@ -640,12 +693,12 @@ export function StoryStickerOverlay({
     const vals = Object.values(votes);
     const avg = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : 0;
     return (
-      <View style={s.card}>
-        <Text style={s.cardQ}>{sticker.data.prompt} ({vals.length ? `${avg}%` : sticker.data.emoji})</Text>
+      <View style={[s.card, { backgroundColor: th.bg }]}>
+        <Text style={[s.cardQ, { color: th.fg }]}>{sticker.data.prompt} ({vals.length ? `${avg}%` : sticker.data.emoji})</Text>
         <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
           {[25, 50, 75, 100].map((v) => (
-            <TouchableOpacity key={v} onPress={() => castVote(v)} style={[s.chip, { backgroundColor: myVote === v ? BRAND : '#F3F4F6' }]}>
-              <Text style={{ fontWeight: '700', color: '#111', fontSize: 12 }}>{v}% {sticker.data.emoji}</Text>
+            <TouchableOpacity key={v} disabled={previewOnly} onPress={() => castVote(v)} style={[s.chip, { backgroundColor: myVote === v ? BRAND : th.chipBg }]}>
+              <Text style={{ fontWeight: '700', color: myVote === v ? BRAND_TEXT : th.fg, fontSize: 12 }}>{v}% {sticker.data.emoji}</Text>
             </TouchableOpacity>
           ))}
         </View>
@@ -654,13 +707,13 @@ export function StoryStickerOverlay({
   }
   if (sticker.type === 'countdown') {
     const hrs = Math.max(0, Math.floor(((sticker.data.targetAt || Date.now()) - Date.now()) / 3600000));
-    return <View style={s.card}><Text style={s.cardQ}>⏳ {sticker.data.title}</Text><Text style={{ textAlign: 'center', fontWeight: '800', color: '#111' }}>{hrs}h remaining</Text></View>;
+    return <View style={[s.card, { backgroundColor: th.bg }]}><Text style={[s.cardQ, { color: th.fg }]}>⏳ {sticker.data.title}</Text><Text style={{ textAlign: 'center', fontWeight: '800', color: th.fg }}>{hrs}h remaining</Text></View>;
   }
   if (sticker.type === 'addYours') {
     return (
-      <TouchableOpacity style={s.card} onPress={() => onAddYours?.(sticker.data.prompt)}>
-        <Text style={s.cardQ}>{sticker.data.prompt}</Text>
-        <Text style={{ textAlign: 'center', color: '#2563EB', fontWeight: '800', fontSize: 12 }}>+ Add Yours</Text>
+      <TouchableOpacity disabled={previewOnly} style={[s.card, { backgroundColor: th.bg }]} onPress={() => onAddYours?.(sticker.data.prompt)}>
+        <Text style={[s.cardQ, { color: th.fg }]}>{sticker.data.prompt}</Text>
+        <Text style={{ textAlign: 'center', color: themeIdx === 0 ? '#2563EB' : th.fg, fontWeight: '800', fontSize: 12 }}>+ Add Yours</Text>
       </TouchableOpacity>
     );
   }
@@ -678,6 +731,7 @@ const s = StyleSheet.create({
   gifTile: { width: '31%', borderRadius: 10, overflow: 'hidden', backgroundColor: '#111' },
   giphyMark: { backgroundColor: 'rgba(0,0,0,0.65)', color: '#fff', fontSize: 9, fontWeight: '800', paddingHorizontal: 5, paddingVertical: 2, borderRadius: 4, marginTop: 2 },
   musicCard: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#fff', borderRadius: 14, padding: 8, width: 225 },
+  musicVinyl: { alignItems: 'center', borderRadius: 16, padding: 10, width: 150 },
   previewBar: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: 12 },
   trackRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, gap: 6 },
   art: { width: 42, height: 42, borderRadius: 8 },
