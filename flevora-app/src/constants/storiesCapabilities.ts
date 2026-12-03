@@ -16,18 +16,16 @@ export interface StoriesCapabilities {
   weatherProvider: boolean;
   musicProvider: boolean;
   videoTrimming: boolean;
-  giphyApiKey?: string;
 }
 
 export const DEFAULT_STORIES_CAPABILITIES: StoriesCapabilities = {
   planMode: 'spark',
   cloudinaryUpload: true,
   serverExpiryCleanup: false,
-  gifProvider: true,
+  gifProvider: false,
   weatherProvider: false,
-  musicProvider: true,
+  musicProvider: false,
   videoTrimming: false,
-  giphyApiKey: '',
 };
 
 export async function detectStoriesCapabilities(): Promise<StoriesCapabilities> {
@@ -39,11 +37,10 @@ export async function detectStoriesCapabilities(): Promise<StoriesCapabilities> 
       planMode: d.blazeEnabled === true ? 'blaze' : 'spark',
       cloudinaryUpload: true,
       serverExpiryCleanup: Boolean(d.serverExpiryCleanup),
-      gifProvider: d.gifProvider !== false,
+      gifProvider: Boolean(d.gifProvider),
       weatherProvider: Boolean(d.weatherProvider),
-      musicProvider: d.musicProvider !== false,
+      musicProvider: Boolean(d.musicProvider),
       videoTrimming: false,
-      giphyApiKey: typeof d.giphyApiKey === 'string' ? d.giphyApiKey.trim() : '',
     };
   } catch {
     return DEFAULT_STORIES_CAPABILITIES;
@@ -81,17 +78,13 @@ const STORY_STRINGS = {
     noStories: 'No stories yet',
     repliesOff: 'Replies are turned off for this story',
     unavailableSticker: 'Provider not configured yet',
-    gifs: 'GIFs',
-    music: 'Music',
-    searchStickers: 'Search stickers...',
-    searchGifs: 'Search GIFs on GIPHY...',
-    searchMusic: 'Search songs or artists...',
-    recent: 'Recent',
-    favorites: 'Favorites',
-    trending: 'Trending',
-    preview: 'Preview',
-    useTrack: 'Use Clip',
-    clipStart: 'Clip Start',
+    reshareDisabled: 'Resharing is disabled for this post',
+    privateNoShare: 'Private posts cannot be shared to Story',
+    contentUnavailable: 'Content unavailable',
+    shareToStory: 'Add to Story',
+    sharedReel: 'Reel',
+    sharedPost: 'Post',
+    tapToViewPost: 'Tap to view post',
   },
   Hindi: {
     yourStory: 'आपकी स्टोरी',
@@ -123,17 +116,13 @@ const STORY_STRINGS = {
     noStories: 'अभी कोई स्टोरी नहीं है',
     repliesOff: 'इस स्टोरी पर रिप्लाई बंद हैं',
     unavailableSticker: 'यह सेवा अभी कॉन्फ़िगर नहीं है',
-    gifs: 'GIFs',
-    music: 'म्यूज़िक',
-    searchStickers: 'स्टिकर्स खोजें...',
-    searchGifs: 'GIPHY पर GIFs खोजें...',
-    searchMusic: 'गाने या कलाकार खोजें...',
-    recent: 'हाल के',
-    favorites: 'पसंदीदा',
-    trending: 'ट्रेंडिंग',
-    preview: 'प्रीव्यू',
-    useTrack: 'क्लिप चुनें',
-    clipStart: 'क्लिप स्टार्ट',
+    reshareDisabled: 'इस पोस्ट को स्टोरी में शेयर करना बंद है',
+    privateNoShare: 'प्राइवेट पोस्ट स्टोरी में शेयर नहीं हो सकती',
+    contentUnavailable: 'सामग्री उपलब्ध नहीं है',
+    shareToStory: 'स्टोरी में जोड़ें',
+    sharedReel: 'रील',
+    sharedPost: 'पोस्ट',
+    tapToViewPost: 'पोस्ट देखने के लिए टैप करें',
   },
   Hinglish: {
     yourStory: 'Aapki story',
@@ -165,17 +154,13 @@ const STORY_STRINGS = {
     noStories: 'Abhi koi story nahi hai',
     repliesOff: 'Is story par replies band hain',
     unavailableSticker: 'Provider abhi configured nahi hai',
-    gifs: 'GIFs',
-    music: 'Music',
-    searchStickers: 'Stickers search karo...',
-    searchGifs: 'GIPHY par GIFs search karo...',
-    searchMusic: 'Songs ya artist search karo...',
-    recent: 'Recent',
-    favorites: 'Favorites',
-    trending: 'Trending',
-    preview: 'Preview',
-    useTrack: 'Clip Lagao',
-    clipStart: 'Clip Start',
+    reshareDisabled: 'Is post ko Story par share karna band hai',
+    privateNoShare: 'Private post Story par share nahi ho sakti',
+    contentUnavailable: 'Content available nahi hai',
+    shareToStory: 'Story me lagao',
+    sharedReel: 'Reel',
+    sharedPost: 'Post',
+    tapToViewPost: 'Post dekhne ke liye tap karein',
   },
 };
 
@@ -194,6 +179,13 @@ export function isStoryExpired(story: any): boolean {
   if (story.archived) return true;
   const exp = typeof story.expiresAt === 'number' ? story.expiresAt : getStoryCreatedMs(story) + STORY_TTL_MS;
   return exp <= Date.now();
+}
+
+export function canResharePostToStory(post: any, owner?: any): { allowed: boolean; reasonKey?: 'reshareDisabled' | 'privateNoShare' | 'contentUnavailable' } {
+  if (!post || post.isDeleted || post.archived) return { allowed: false, reasonKey: 'contentUnavailable' };
+  if (post.isPrivate || post.audience === 'closeFriends' || owner?.isPrivate) return { allowed: false, reasonKey: 'privateNoShare' };
+  if (post.allowReshare === false) return { allowed: false, reasonKey: 'reshareDisabled' };
+  return { allowed: true };
 }
 
 export function canViewStory(story: any, owner: any, me: any, myUid: string): boolean {
@@ -224,7 +216,7 @@ export function isValidHttpUrl(raw: string): boolean {
   }
 }
 
-export function validateStoryAsset(asset: { uri: string; fileSize?: number; mimeType?: string; type?: string }): string | null {
+export function validateStoryAsset(asset: { uri: string; fileSize?: number; mimeType?: string | null; type?: string | null }): string | null {
   if (!asset?.uri) return 'Invalid media file.';
   if (asset.fileSize && asset.fileSize > STORY_MAX_BYTES) return 'Media exceeds 25 MB limit.';
   const lower = (asset.uri || '').toLowerCase();
