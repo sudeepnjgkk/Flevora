@@ -28,6 +28,13 @@ jobs:
       - name: Install Dependencies
         run: npm install --legacy-peer-deps
 
+      - name: Check All TS Errors & Metro Bundle (Fast)
+        run: |
+          echo "=== ALL TYPESCRIPT / IMPORT ERRORS ==="
+          npx tsc --noEmit --pretty false || true
+          echo "=== METRO ANDROID BUNDLE CHECK ==="
+          npx expo export --platform android --output-dir /tmp/expo-bundle-check
+
       - name: Expo Prebuild Android
         run: npx expo prebuild --platform android --non-interactive
 
@@ -65,4 +72,3 @@ jobs:
         with:
           name: flevora-apk
           path: flevora-app/android/app/build/outputs/apk/release/flevora-release.apk
-          
