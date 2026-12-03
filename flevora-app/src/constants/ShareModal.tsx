@@ -1,14 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, Image, Modal, TextInput, FlatList, StyleSheet, Share, Alert } from 'react-native';
+import {
+  View, Text, TouchableOpacity, Image, Modal, TextInput, FlatList,
+  StyleSheet, Share, Alert, ActivityIndicator,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { collection, onSnapshot, addDoc, doc, getDoc, updateDoc, increment, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../config';
 import { useTheme, BRAND, BRAND_TEXT } from './theme';
 import { useLang } from './i18n';
-import { canResharePostToStory, storyT } from './storiesCapabilities';
+import { canResharePostToStory, STORY_TTL_MS, storyT } from './storiesCapabilities';
 import { canUserMessageTarget } from './privacySystem';
 import { isBlockedBetween } from './searchHelpers';
-import { StoryCreatorModal } from './StoryCreatorModal';
 
 export function ShareModal({ visible, post, onClose }: { visible?: boolean; post: any | null; onClose: () => void }) {
   const { c } = useTheme();
@@ -20,13 +22,17 @@ export function ShareModal({ visible, post, onClose }: { visible?: boolean; post
   const [authorDoc, setAuthorDoc] = useState<any>(null);
   const [selectedUids, setSelectedUids] = useState<string[]>([]);
   const [q, setQ] = useState('');
-  const [storyCreatorOpen, setStoryCreatorOpen] = useState(false);
+  const [storyPreviewOpen, setStoryPreviewOpen] = useState(false);
+  const [storyNote, setStoryNote] = useState('');
+  const [publishingStory, setPublishingStory] = useState(false);
   const isOpen = visible !== undefined ? Boolean(visible && post) : Boolean(post);
 
   useEffect(() => {
     if (!isOpen) {
       setSelectedUids([]);
       setAuthorDoc(null);
+      setStoryPreviewOpen(false);
+      setStoryNote('');
       return;
     }
     if (post?.uid) {
@@ -61,8 +67,11 @@ export function ShareModal({ visible, post, onClose }: { visible?: boolean; post
         return addDoc(collection(db, 'conversations', chatId, 'messages'), {
           senderUid: uid,
           text: isLive ? `${post.caption || 'Watch this Live on Flevora'} ${liveLink}` : (post.caption || 'Shared a post'),
-          mediaUrl: post.mediaUrl || '', mediaType: post.mediaType || 'image', liveId: post.liveId || '',
-          read: false, createdAt: serverTimestamp(),
+          mediaUrl: post.mediaUrl || (Array.isArray(post.media) ? post.media[0] : '') || '',
+          mediaType: post.mediaType || 'image',
+          liveId: post.liveId || '',
+          read: false,
+          createdAt: serverTimestamp(),
         });
       })
     );
@@ -76,17 +85,65 @@ export function ShareModal({ visible, post, onClose }: { visible?: boolean; post
   const isLive = post?.mediaType === 'live' || Boolean(post?.liveId);
   const reshareCheck = canResharePostToStory(post, authorDoc);
   const canShowStoryBtn = Boolean(post && !post?.expiresAt && !isLive && (post.mediaUrl || (Array.isArray(post.media) && post.media.length > 0)));
+  const previewMedia = post?.mediaUrl || (Array.isArray(post?.media) ? post.media[0] : '') || '';
+  const ownerUsername = authorDoc?.username || post?.username || 'creator';
 
   const handleOpenStoryCreator = () => {
     if (!reshareCheck.allowed) {
-      const msg = reshareCheck.reason === 'reshareDisabled' ? L.reshareDisabled : reshareCheck.reason === 'privateNoShare' ? L.privateNoShare : L.contentUnavailable;
+      const k = reshareCheck.reasonKey;
+      const msg = k === 'reshareDisabled' ? L.reshareDisabled : k === 'privateNoShare' ? L.privateNoShare : L.contentUnavailable;
       return Alert.alert('Cannot Share to Story', msg);
     }
-    setStoryCreatorOpen(true);
+    setStoryPreviewOpen(true);
+  };
+
+  const publishSharedStory = async (audience: 'Everyone' | 'Close Friends') => {
+    if (!uid || !post || publishingStory) return;
+    setPublishingStory(true);
+    try {
+      const m = me || {};
+      const closeFriendsIds = audience === 'Close Friends' && Array.isArray(m.closeFriends) ? m.closeFriends : [];
+      await addDoc(collection(db, 'stories'), {
+        uid,
+        username: m.username || 'user',
+        userPhoto: m.photoUrl || m.avatar || '',
+        mediaUrl: previewMedia,
+        mediaType: post.mediaType === 'video' ? 'video' : 'image',
+        textOverlay: storyNote.trim()
+          ? `@${ownerUsername}: ${storyNote.trim()}`
+          : `Shared from @${ownerUsername}`,
+        sharedPost: {
+          id: post.id,
+          uid: post.uid,
+          username: ownerUsername,
+          caption: post.caption || '',
+          mediaType: post.mediaType || 'image',
+          mediaUrl: previewMedia,
+        },
+        audience,
+        closeFriendsOnly: audience === 'Close Friends',
+        allowedUids: closeFriendsIds,
+        viewers: [],
+        viewerNames: [],
+        likes: [],
+        comments: [],
+        reactions: [],
+        expiresAt: Date.now() + STORY_TTL_MS,
+        createdAtMs: Date.now(),
+        createdAt: serverTimestamp(),
+      });
+      setStoryPreviewOpen(false);
+      Alert.alert('Added to Story', `Shared @${ownerUsername}'s ${post.mediaType === 'video' ? 'Reel' : 'Post'} to your story!`);
+      onClose();
+    } catch {
+      Alert.alert('Error', 'Could not share to story.');
+    } finally {
+      setPublishingStory(false);
+    }
   };
 
   const filtered = users.filter((u) => (u.username || '').toLowerCase().includes(q.trim().toLowerCase()));
-  const shareUrl = isLive ? `flevora://live/${post?.liveId || post?.id}` : (post?.mediaUrl || (Array.isArray(post?.media) ? post.media[0] : '') || '');
+  const shareUrl = isLive ? `flevora://live/${post?.liveId || post?.id}` : previewMedia;
 
   return (
     <>
@@ -146,13 +203,46 @@ export function ShareModal({ visible, post, onClose }: { visible?: boolean; post
         </View>
       </Modal>
 
-      <StoryCreatorModal
-        visible={storyCreatorOpen}
-        onClose={() => { setStoryCreatorOpen(false); onClose(); }}
-        uid={uid}
-        me={me}
-        initialSharedPost={post}
-      />
+      <Modal visible={storyPreviewOpen} animationType="slide" transparent onRequestClose={() => setStoryPreviewOpen(false)}>
+        <View style={styles.bg}>
+          <View style={[styles.storySheet, { backgroundColor: c.card }]}>
+            <View style={[styles.head, { borderBottomColor: c.border }]}>
+              <Text style={{ color: c.text, fontWeight: '800', fontSize: 16 }}>{L.shareToStory}</Text>
+              <TouchableOpacity onPress={() => setStoryPreviewOpen(false)}><Ionicons name="close" size={24} color={c.text} /></TouchableOpacity>
+            </View>
+            <View style={[styles.storyCardPreview, { backgroundColor: c.background, borderColor: c.border }]}>
+              {!!(post?.thumbnailUrl || previewMedia) && (
+                <Image source={{ uri: post?.thumbnailUrl || previewMedia }} style={styles.storyThumb} resizeMode="cover" />
+              )}
+              <View style={{ padding: 10 }}>
+                <Text style={{ color: c.text, fontWeight: '800', fontSize: 13 }}>@{ownerUsername} • {post?.mediaType === 'video' ? L.sharedReel : L.sharedPost}</Text>
+                {!!post?.caption && <Text style={{ color: c.muted, fontSize: 12, marginTop: 2 }} numberOfLines={2}>{post.caption}</Text>}
+              </View>
+            </View>
+            <TextInput
+              value={storyNote}
+              onChangeText={setStoryNote}
+              placeholder="Add text to your story (optional)..."
+              placeholderTextColor={c.muted}
+              style={[styles.input, { backgroundColor: c.input, color: c.text, marginTop: 12 }]}
+            />
+            {publishingStory ? (
+              <ActivityIndicator color={BRAND} style={{ marginVertical: 14 }} />
+            ) : (
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 6 }}>
+                <TouchableOpacity onPress={() => publishSharedStory('Close Friends')} style={[styles.storyBtn, { backgroundColor: '#10B981' }]}>
+                  <Ionicons name="star" size={16} color="#fff" />
+                  <Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>{L.closeFriends}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity onPress={() => publishSharedStory('Everyone')} style={[styles.storyBtn, { backgroundColor: BRAND }]}>
+                  <Ionicons name="add-circle" size={16} color={BRAND_TEXT} />
+                  <Text style={{ color: BRAND_TEXT, fontWeight: '800', fontSize: 13 }}>{L.everyone}</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </View>
+        </View>
+      </Modal>
     </>
   );
 }
@@ -160,6 +250,10 @@ export function ShareModal({ visible, post, onClose }: { visible?: boolean; post
 const styles = StyleSheet.create({
   bg: { flex: 1, backgroundColor: 'rgba(0,0,0,0.45)', justifyContent: 'flex-end' },
   card: { height: '70%', borderTopLeftRadius: 20, borderTopRightRadius: 20, padding: 16 },
+  storySheet: { borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 16, paddingBottom: 28 },
+  storyCardPreview: { borderRadius: 14, borderWidth: 1, overflow: 'hidden', marginTop: 12 },
+  storyThumb: { width: '100%', height: 220, backgroundColor: '#111' },
+  storyBtn: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, paddingVertical: 12, borderRadius: 12 },
   head: { flexDirection: 'row', justifyContent: 'space-between', paddingBottom: 10, borderBottomWidth: 1 },
   input: { borderRadius: 20, paddingHorizontal: 14, paddingVertical: 8, marginVertical: 10 },
   user: { width: '33%', alignItems: 'center', marginVertical: 10 },
