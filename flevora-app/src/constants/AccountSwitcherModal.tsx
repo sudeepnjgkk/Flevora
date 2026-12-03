@@ -21,11 +21,14 @@ export function AccountSwitcherModal({
   const { c } = useTheme();
   const { lang } = useLang();
   const L = switcherT(lang);
-  const { jobs } = useUploadManager();
+  const uploadCtx: any = useUploadManager();
+  const jobs: any[] = Array.isArray(uploadCtx?.jobs) ? uploadCtx.jobs : [];
   const [accounts, setAccounts] = useState<SavedAccountEntry[]>([]);
   const [busy, setBusy] = useState(false);
 
-  const hasActiveUpload = jobs.some((j) => j.status === 'uploading' || j.status === 'queued');
+  const hasActiveUpload =
+    jobs.some((j: any) => j.status === 'uploading' || j.status === 'queued') ||
+    uploadCtx?.state?.status === 'uploading';
 
   useEffect(() => {
     if (visible) loadSavedAccounts().then(setAccounts);
@@ -218,4 +221,3 @@ const s = StyleSheet.create({
   addBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 12, borderRadius: 14 },
   outBtn: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingVertical: 11, borderRadius: 14, borderWidth: 1 },
 });
-                    
