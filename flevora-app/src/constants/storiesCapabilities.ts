@@ -13,6 +13,7 @@ export interface StoriesCapabilities {
   cloudinaryUpload: boolean;
   serverExpiryCleanup: boolean;
   gifProvider: boolean;
+  giphyApiKey?: string;
   weatherProvider: boolean;
   musicProvider: boolean;
   videoTrimming: boolean;
@@ -23,6 +24,7 @@ export const DEFAULT_STORIES_CAPABILITIES: StoriesCapabilities = {
   cloudinaryUpload: true,
   serverExpiryCleanup: false,
   gifProvider: false,
+  giphyApiKey: '',
   weatherProvider: false,
   musicProvider: false,
   videoTrimming: false,
@@ -33,13 +35,15 @@ export async function detectStoriesCapabilities(): Promise<StoriesCapabilities> 
     const snap = await getDoc(doc(db, 'app_config', 'stories'));
     if (!snap.exists()) return DEFAULT_STORIES_CAPABILITIES;
     const d = snap.data() || {};
+    const giphyApiKey = typeof d.giphyApiKey === 'string' ? d.giphyApiKey.trim() : '';
     return {
       planMode: d.blazeEnabled === true ? 'blaze' : 'spark',
       cloudinaryUpload: true,
       serverExpiryCleanup: Boolean(d.serverExpiryCleanup),
-      gifProvider: Boolean(d.gifProvider),
+      gifProvider: Boolean(d.gifProvider || giphyApiKey),
+      giphyApiKey,
       weatherProvider: Boolean(d.weatherProvider),
-      musicProvider: Boolean(d.musicProvider),
+      musicProvider: d.musicProvider !== false,
       videoTrimming: false,
     };
   } catch {
@@ -69,6 +73,16 @@ const STORY_STRINGS = {
     uploadFailed: 'Upload Failed',
     retry: 'Retry',
     stickers: 'Stickers',
+    gifs: 'GIFs',
+    music: 'Music',
+    searchStickers: 'Search stickers...',
+    searchGifs: 'Search GIPHY GIFs...',
+    searchMusic: 'Search songs or artists...',
+    trending: 'Trending',
+    recent: 'Recent',
+    favorites: 'Favorites',
+    clipStart: 'Clip Start',
+    useTrack: 'Use Track',
     draw: 'Draw',
     text: 'Text',
     muteStory: 'Mute Story',
@@ -107,6 +121,16 @@ const STORY_STRINGS = {
     uploadFailed: 'अपलोड विफल',
     retry: 'फिर से कोशिश करें',
     stickers: 'स्टिकर्स',
+    gifs: 'जीआईएफ',
+    music: 'म्यूज़िक',
+    searchStickers: 'स्टिकर्स खोजें...',
+    searchGifs: 'GIPHY GIF खोजें...',
+    searchMusic: 'गाने या कलाकार खोजें...',
+    trending: 'ट्रेंडिंग',
+    recent: 'हाल का',
+    favorites: 'पसंदीदा',
+    clipStart: 'क्लिप शुरुआत',
+    useTrack: 'गाना चुनें',
     draw: 'ड्रॉ',
     text: 'टेक्स्ट',
     muteStory: 'स्टोरी म्यूट करें',
@@ -145,6 +169,16 @@ const STORY_STRINGS = {
     uploadFailed: 'Upload Fail Ho Gaya',
     retry: 'Retry Karo',
     stickers: 'Stickers',
+    gifs: 'GIFs',
+    music: 'Music',
+    searchStickers: 'Stickers search karein...',
+    searchGifs: 'GIPHY GIFs search karein...',
+    searchMusic: 'Songs ya artist search karein...',
+    trending: 'Trending',
+    recent: 'Recent',
+    favorites: 'Favorites',
+    clipStart: 'Clip Start',
+    useTrack: 'Use Track',
     draw: 'Draw',
     text: 'Text',
     muteStory: 'Story Mute Karo',
@@ -181,10 +215,19 @@ export function isStoryExpired(story: any): boolean {
   return exp <= Date.now();
 }
 
-export function canResharePostToStory(post: any, owner?: any): { allowed: boolean; reasonKey?: 'reshareDisabled' | 'privateNoShare' | 'contentUnavailable' } {
-  if (!post || post.isDeleted || post.archived) return { allowed: false, reasonKey: 'contentUnavailable' };
-  if (post.isPrivate || post.audience === 'closeFriends' || owner?.isPrivate) return { allowed: false, reasonKey: 'privateNoShare' };
-  if (post.allowReshare === false) return { allowed: false, reasonKey: 'reshareDisabled' };
+export function canResharePostToStory(
+  post: any,
+  owner?: any
+): { allowed: boolean; reasonKey?: 'reshareDisabled' | 'privateNoShare' | 'contentUnavailable'; reason?: string } {
+  if (!post || post.isDeleted || post.archived) {
+    return { allowed: false, reasonKey: 'contentUnavailable', reason: 'Content unavailable' };
+  }
+  if (post.isPrivate || post.audience === 'closeFriends' || owner?.isPrivate) {
+    return { allowed: false, reasonKey: 'privateNoShare', reason: 'Private posts cannot be shared to Story' };
+  }
+  if (post.allowReshare === false) {
+    return { allowed: false, reasonKey: 'reshareDisabled', reason: 'Resharing is disabled for this post' };
+  }
   return { allowed: true };
 }
 
