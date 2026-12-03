@@ -6,7 +6,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { VideoView, useVideoPlayer } from 'expo-video';
-import { useAudioPlayer } from 'expo-audio';
+import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import { addDoc, collection, onSnapshot, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../config';
 import { BRAND, BRAND_TEXT } from './theme';
@@ -16,7 +16,7 @@ import {
   loadStoryDrafts, saveStoryDraft, STORY_TTL_MS, StoryDraft, storyT,
   uploadStoryMediaToCloudinary, validateStoryAsset,
 } from './storiesCapabilities';
-import { StickerPickerModal, StickerType, StoryStickerItem } from './StoryStickers';
+import { StickerPickerModal, StickerType, StoryStickerItem, StoryStickerOverlay } from './StoryStickers';
 
 const FILTERS = [
   { name: 'Normal', tint: 'transparent' },
@@ -28,16 +28,24 @@ const FILTERS = [
 ];
 const BG_COLORS = ['#111827', '#1E3A8A', '#7C3AED', '#BE185D', '#065F46', '#B45309'];
 const PALETTE = ['#FFFFFF', '#D9FF36', '#EF4444', '#3B82F6', '#EC4899', '#10B981', '#000000'];
+const TEXT_BGS = ['transparent', 'rgba(0,0,0,0.68)', '#FFFFFF', BRAND];
 
 function DraggableSticker({
-  st, disabled, onMove, onRemove,
+  st, myUid, disabled, selected, onSelect, onMove, onScale, onCycleStyle, onRemove,
 }: {
-  st: StoryStickerItem; disabled: boolean;
+  st: StoryStickerItem; myUid: string; disabled: boolean; selected: boolean;
+  onSelect: (id: string) => void;
   onMove: (id: string, x: number, y: number) => void;
+  onScale: (id: string, scale: number) => void;
+  onCycleStyle: (id: string) => void;
   onRemove: (id: string) => void;
 }) {
   const pan = useRef(new Animated.ValueXY({ x: st.x, y: st.y })).current;
+  const scaleAnim = useRef(new Animated.Value(st.scale || 1)).current;
   const posRef = useRef({ x: st.x, y: st.y });
+  const scaleRef = useRef(st.scale || 1);
+  const pinchStartDist = useRef(0);
+  const pinchStartScale = useRef(1);
   const disabledRef = useRef(disabled);
   disabledRef.current = disabled;
 
@@ -46,16 +54,56 @@ function DraggableSticker({
     pan.setValue({ x: st.x, y: st.y });
   }, [st.x, st.y]);
 
+  useEffect(() => {
+    const sVal = st.scale || 1;
+    scaleRef.current = sVal;
+    scaleAnim.setValue(sVal);
+  }, [st.scale]);
+
+  const touchDist = (touches: any[]) => {
+    const dx = touches[0].pageX - touches[1].pageX;
+    const dy = touches[0].pageY - touches[1].pageY;
+    return Math.hypot(dx, dy);
+  };
+
   const pr = useRef(
     PanResponder.create({
       onStartShouldSetPanResponder: () => false,
-      onMoveShouldSetPanResponder: (_, g) => !disabledRef.current && (Math.abs(g.dx) > 5 || Math.abs(g.dy) > 5),
-      onPanResponderGrant: () => {
-        pan.setOffset({ x: posRef.current.x, y: posRef.current.y });
-        pan.setValue({ x: 0, y: 0 });
+      onMoveShouldSetPanResponder: (e, g) =>
+        !disabledRef.current && (e.nativeEvent.touches.length === 2 || Math.abs(g.dx) > 4 || Math.abs(g.dy) > 4),
+      onPanResponderGrant: (e) => {
+        onSelect(st.id);
+        if (e.nativeEvent.touches.length === 2) {
+          pinchStartDist.current = touchDist(e.nativeEvent.touches);
+          pinchStartScale.current = scaleRef.current;
+        } else {
+          pinchStartDist.current = 0;
+          pan.setOffset({ x: posRef.current.x, y: posRef.current.y });
+          pan.setValue({ x: 0, y: 0 });
+        }
       },
-      onPanResponderMove: Animated.event([null, { dx: pan.x, dy: pan.y }], { useNativeDriver: false }),
+      onPanResponderMove: (e, g) => {
+        const touches = e.nativeEvent.touches;
+        if (touches.length === 2) {
+          const d = touchDist(touches);
+          if (!pinchStartDist.current) {
+            pinchStartDist.current = d;
+            pinchStartScale.current = scaleRef.current;
+          } else {
+            const nextScale = Math.min(2.6, Math.max(0.5, pinchStartScale.current * (d / pinchStartDist.current)));
+            scaleRef.current = nextScale;
+            scaleAnim.setValue(nextScale);
+          }
+          return;
+        }
+        pan.setValue({ x: g.dx, y: g.dy });
+      },
       onPanResponderRelease: (_, g) => {
+        if (pinchStartDist.current > 0) {
+          pinchStartDist.current = 0;
+          onScale(st.id, Number(scaleRef.current.toFixed(2)));
+          return;
+        }
         pan.flattenOffset();
         const nx = Math.max(8, Math.round(posRef.current.x + g.dx));
         const ny = Math.max(60, Math.round(posRef.current.y + g.dy));
@@ -70,25 +118,25 @@ function DraggableSticker({
     <Animated.View
       {...pr.panHandlers}
       style={[
-        s.stBadge,
+        s.stWrap,
         {
           left: 0,
           top: 0,
-          transform: [{ translateX: pan.x }, { translateY: pan.y }],
-          backgroundColor: st.type === 'gif' ? 'transparent' : st.type === 'sticker' ? (st.data.bg || '#fff') : '#fff',
+          transform: [{ translateX: pan.x }, { translateY: pan.y }, { scale: scaleAnim }],
+          borderWidth: selected ? 1.5 : 0,
+          borderColor: selected ? BRAND : 'transparent',
         },
       ]}
     >
-      <TouchableOpacity activeOpacity={0.85} onLongPress={() => onRemove(st.id)}>
-        {st.type === 'gif' ? (
-          <Image source={{ uri: st.data.url }} style={{ width: 120, height: 120, borderRadius: 12 }} resizeMode="contain" />
-        ) : st.type === 'sticker' ? (
-          <Text style={{ color: st.data.fg || '#111', fontWeight: '900', fontSize: 15 }}>{st.data.emoji} {st.data.label}</Text>
-        ) : st.type === 'music' ? (
-          <Text style={{ color: '#111', fontWeight: '800', fontSize: 13 }}>♪ {st.data.title} • {st.data.artist}</Text>
-        ) : (
-          <Text style={{ color: '#111', fontWeight: '800', fontSize: 13 }}>{st.type.toUpperCase()}: {st.data.username || st.data.tag || st.data.place || st.data.question || st.data.prompt || st.data.title || st.data.label}</Text>
-        )}
+      <TouchableOpacity
+        activeOpacity={0.9}
+        onPress={() => {
+          onSelect(st.id);
+          onCycleStyle(st.id);
+        }}
+        onLongPress={() => onRemove(st.id)}
+      >
+        <StoryStickerOverlay story={{}} sticker={st} myUid={myUid} isOwner previewOnly />
       </TouchableOpacity>
     </Animated.View>
   );
@@ -109,6 +157,7 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
   const [bgIdx, setBgIdx] = useState(0);
   const [textStoryVal, setTextStoryVal] = useState('');
   const [textColor, setTextColor] = useState('#FFFFFF');
+  const [textBgIdx, setTextBgIdx] = useState(1);
   const [textSize] = useState(24);
 
   const [textItems, setTextItems] = useState<{ id: string; text: string; color: string; bg: string; size: number; y: number }[]>([]);
@@ -117,11 +166,12 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
 
   const [drawMode, setDrawMode] = useState(false);
   const [drawTool, setDrawTool] = useState<'pen' | 'highlighter' | 'eraser'>('pen');
-  const [drawColor] = useState('#D9FF36');
+  const [drawColor, setDrawColor] = useState('#D9FF36');
   const [strokes, setStrokes] = useState<{ color: string; size: number; opacity: number; pts: { x: number; y: number }[] }[]>([]);
   const [undoneStrokes, setUndoneStrokes] = useState<any[]>([]);
 
   const [stickers, setStickers] = useState<StoryStickerItem[]>([]);
+  const [selectedStickerId, setSelectedStickerId] = useState<string | null>(null);
   const [stickerOpen, setStickerOpen] = useState(false);
   const [stickerTab, setStickerTab] = useState<StickerType | null>(null);
   const [caps, setCaps] = useState(DEFAULT_STORIES_CAPABILITIES);
@@ -136,39 +186,55 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
 
   const curItem = items[activeMediaIdx] || items[0];
   const musicSticker = stickers.find((st) => st.type === 'music');
-  const musicPlayer = useAudioPlayer(musicSticker?.data?.streamUrl || '');
-
-  const previewPlayer = useVideoPlayer(curItem?.type === 'video' ? curItem.uri : '', (p) => {
+  const musicPlayer = useAudioPlayer('');
+  const previewPlayer = useVideoPlayer('', (p) => {
     p.loop = true;
     p.muted = videoMuted;
-    if (curItem?.type === 'video') p.play();
   });
 
   useEffect(() => {
-    previewPlayer.muted = videoMuted;
+    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (!visible || mode !== 'media' || curItem?.type !== 'video' || !curItem.uri) {
+      try { previewPlayer.pause(); } catch {}
+      return;
+    }
+    try {
+      previewPlayer.replace(curItem.uri);
+      previewPlayer.loop = true;
+      previewPlayer.muted = videoMuted;
+      previewPlayer.play();
+    } catch {}
+  }, [visible, mode, curItem?.uri, curItem?.type]);
+
+  useEffect(() => {
+    try { previewPlayer.muted = videoMuted; } catch {}
   }, [videoMuted, previewPlayer]);
 
   useEffect(() => {
-    if (!visible || mode === 'pick' || !musicSticker?.data?.streamUrl || videoMuted || stickerOpen) {
+    const streamUrl = musicSticker?.data?.streamUrl || '';
+    if (!visible || mode === 'pick' || !streamUrl || videoMuted || stickerOpen) {
       try { musicPlayer.pause(); } catch {}
       return;
     }
     try {
+      musicPlayer.replace({ uri: streamUrl });
       musicPlayer.loop = true;
-      if (musicSticker.data.startSec) { try { musicPlayer.seekTo(musicSticker.data.startSec); } catch {} }
+      if (musicSticker?.data?.startSec) { try { musicPlayer.seekTo(musicSticker.data.startSec); } catch {} }
       musicPlayer.play();
     } catch {}
     return () => {
       try { musicPlayer.pause(); } catch {}
     };
   }, [visible, mode, musicSticker?.data?.streamUrl, musicSticker?.data?.startSec, videoMuted, stickerOpen]);
-
-  useEffect(() => {
+    useEffect(() => {
     if (!visible) return;
     detectStoriesCapabilities().then(setCaps);
     loadStoryDrafts(myUid).then(setDrafts);
     if (initialAddYoursPrompt) {
-      setStickers([{ id: `st_${Date.now()}`, type: 'addYours', x: 40, y: 180, data: { prompt: initialAddYoursPrompt, participants: [myUid] } }]);
+      setStickers([{ id: `st_${Date.now()}`, type: 'addYours', x: 40, y: 180, scale: 1, data: { themeIdx: 0, prompt: initialAddYoursPrompt, participants: [myUid] } }]);
     }
     return onSnapshot(collection(db, 'users'), (sn) => setAllUsers(sn.docs.map((d) => ({ id: d.id, ...d.data() }))), () => {});
   }, [visible, myUid, initialAddYoursPrompt]);
@@ -206,7 +272,9 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
 
   const resetAll = () => {
     try { musicPlayer.pause(); } catch {}
+    try { previewPlayer.pause(); } catch {}
     setMode('pick'); setItems([]); setTextItems([]); setStickers([]); setStrokes([]);
+    setSelectedStickerId(null);
     setTextStoryVal(''); setDraftTxt(''); setAskTxt(false); setDrawMode(false); setUploadError(''); setPct(0);
     setStickerTab(null);
   };
@@ -242,7 +310,8 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
       Alert.alert('Error', 'Could not open media picker.');
     }
   };
-    const handleCloseConfirm = () => {
+
+  const handleCloseConfirm = () => {
     if (mode === 'pick') { resetAll(); onClose(); return; }
     Alert.alert(L.discardTitle, L.discardMsg, [
       { text: L.cancel, style: 'cancel' },
@@ -308,6 +377,64 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
     }
   };
 
+  const cycleStickerStyle = (id: string) => {
+    setStickers((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const nextTheme = (Number(item.data?.themeIdx || 0) + 1) % 4;
+        if (item.type === 'music') {
+          const stylesOrder = ['card', 'vinyl', 'pill'];
+          const curStyle = item.data?.musicStyle || 'card';
+          const nextStyle = nextTheme === 0 ? stylesOrder[(stylesOrder.indexOf(curStyle) + 1) % stylesOrder.length] : curStyle;
+          return { ...item, data: { ...item.data, themeIdx: nextTheme, musicStyle: nextStyle } };
+        }
+        return { ...item, data: { ...item.data, themeIdx: nextTheme } };
+      })
+    );
+  };
+
+  const selectedSticker = stickers.find((x) => x.id === selectedStickerId);
+
+  const renderSmoothStroke = (st: { color: string; size: number; opacity: number; pts: { x: number; y: number }[] }, idx: number) => {
+    if (!st.pts.length) return null;
+    if (st.pts.length === 1) {
+      const p = st.pts[0];
+      return (
+        <View
+          key={`dot_${idx}`}
+          pointerEvents="none"
+          style={{ position: 'absolute', left: p.x - st.size / 2, top: p.y - st.size / 2, width: st.size, height: st.size, borderRadius: st.size / 2, backgroundColor: st.color, opacity: st.opacity }}
+        />
+      );
+    }
+    return st.pts.slice(1).map((p2, j) => {
+      const p1 = st.pts[j];
+      const dx = p2.x - p1.x;
+      const dy = p2.y - p1.y;
+      const len = Math.max(st.size, Math.hypot(dx, dy) + st.size * 0.4);
+      const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+      const midX = (p1.x + p2.x) / 2;
+      const midY = (p1.y + p2.y) / 2;
+      return (
+        <View
+          key={`seg_${idx}_${j}`}
+          pointerEvents="none"
+          style={{
+            position: 'absolute',
+            left: midX - len / 2,
+            top: midY - st.size / 2,
+            width: len,
+            height: st.size,
+            borderRadius: st.size / 2,
+            backgroundColor: st.color,
+            opacity: st.opacity,
+            transform: [{ rotate: `${angle}deg` }],
+          }}
+        />
+      );
+    });
+  };
+
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={handleCloseConfirm}>
       <View style={s.wrap}>
@@ -369,9 +496,7 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
             )}
             <View style={[StyleSheet.absoluteFill, { backgroundColor: FILTERS[fxIdx].tint }]} pointerEvents="none" />
 
-            {strokes.map((st, idx) => st.pts.map((pt, j) => (
-              <View key={`${idx}_${j}`} pointerEvents="none" style={{ position: 'absolute', left: pt.x - st.size / 2, top: pt.y - st.size / 2, width: st.size, height: st.size, borderRadius: st.size / 2, backgroundColor: st.color, opacity: st.opacity }} />
-            )))}
+            {strokes.map((st, idx) => renderSmoothStroke(st, idx))}
 
             {mode === 'text' && (
               <TextInput
@@ -385,7 +510,17 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
             )}
 
             {textItems.map((ti) => (
-              <TouchableOpacity key={ti.id} onLongPress={() => setTextItems((p) => p.filter((x) => x.id !== ti.id))} style={[s.overlayBox, { top: ti.y, backgroundColor: ti.bg }]}>
+              <TouchableOpacity
+                key={ti.id}
+                onPress={() => {
+                  const curIdx = TEXT_BGS.indexOf(ti.bg);
+                  const nextBg = TEXT_BGS[(curIdx + 1) % TEXT_BGS.length];
+                  const nextCol = nextBg === '#FFFFFF' || nextBg === BRAND ? '#111111' : ti.color === '#111111' ? '#FFFFFF' : ti.color;
+                  setTextItems((p) => p.map((x) => (x.id === ti.id ? { ...x, bg: nextBg, color: nextCol } : x)));
+                }}
+                onLongPress={() => setTextItems((p) => p.filter((x) => x.id !== ti.id))}
+                style={[s.overlayBox, { top: ti.y, backgroundColor: ti.bg }]}
+              >
                 <Text style={{ color: ti.color, fontSize: ti.size, fontWeight: '800' }}>{ti.text}</Text>
               </TouchableOpacity>
             ))}
@@ -394,18 +529,45 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
               <DraggableSticker
                 key={st.id}
                 st={st}
+                myUid={myUid}
                 disabled={drawMode}
+                selected={selectedStickerId === st.id}
+                onSelect={setSelectedStickerId}
                 onMove={(id, x, y) => setStickers((p) => p.map((item) => (item.id === id ? { ...item, x, y } : item)))}
-                onRemove={(id) => setStickers((p) => p.filter((x) => x.id !== id))}
+                onScale={(id, scale) => setStickers((p) => p.map((item) => (item.id === id ? { ...item, scale } : item)))}
+                onCycleStyle={cycleStickerStyle}
+                onRemove={(id) => {
+                  setStickers((p) => p.filter((x) => x.id !== id));
+                  if (selectedStickerId === id) setSelectedStickerId(null);
+                }}
               />
             ))}
 
+            {selectedSticker && !askTxt && !drawMode && (
+              <View style={s.stickerCtrl}>
+                <TouchableOpacity onPress={() => setStickers((p) => p.map((x) => (x.id === selectedSticker.id ? { ...x, scale: Math.max(0.5, Number(((x.scale || 1) - 0.15).toFixed(2))) } : x)))} style={s.ctrlBtn}><Text style={s.ctrlTxt}>A-</Text></TouchableOpacity>
+                <TouchableOpacity onPress={() => setStickers((p) => p.map((x) => (x.id === selectedSticker.id ? { ...x, scale: Math.min(2.6, Number(((x.scale || 1) + 0.15).toFixed(2))) } : x)))} style={s.ctrlBtn}><Text style={s.ctrlTxt}>A+</Text></TouchableOpacity>
+                <TouchableOpacity onPress={() => cycleStickerStyle(selectedSticker.id)} style={s.ctrlBtn}><Ionicons name="color-palette" size={16} color="#fff" /></TouchableOpacity>
+                <TouchableOpacity onPress={() => { setStickers((p) => p.filter((x) => x.id !== selectedSticker.id)); setSelectedStickerId(null); }} style={[s.ctrlBtn, { backgroundColor: '#EF4444' }]}><Ionicons name="trash-outline" size={15} color="#fff" /></TouchableOpacity>
+              </View>
+            )}
+
             {askTxt && (
-              <View style={s.txtBar}>
-                <TextInput value={draftTxt} onChangeText={setDraftTxt} placeholder="Add text overlay..." placeholderTextColor="#ccc" style={s.txtInp} />
-                <TouchableOpacity onPress={() => { if (draftTxt.trim()) setTextItems((p) => [...p, { id: `t_${Date.now()}`, text: draftTxt.trim(), color: textColor, bg: 'rgba(0,0,0,0.55)', size: 22, y: 140 + p.length * 46 }]); setDraftTxt(''); setAskTxt(false); }} style={s.addTxtBtn}>
-                  <Text style={{ color: BRAND_TEXT, fontWeight: '800' }}>Done</Text>
-                </TouchableOpacity>
+              <View style={s.txtWrap}>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, marginBottom: 8 }}>
+                  <TouchableOpacity onPress={() => setTextBgIdx((i) => (i + 1) % TEXT_BGS.length)} style={[s.fChip, { borderColor: BRAND }]}>
+                    <Text style={{ color: '#fff', fontSize: 12, fontWeight: '800' }}>Bg Style</Text>
+                  </TouchableOpacity>
+                  {PALETTE.map((col) => (
+                    <TouchableOpacity key={col} onPress={() => setTextColor(col)} style={{ width: 26, height: 26, borderRadius: 13, backgroundColor: col, borderWidth: textColor === col ? 2 : 1, borderColor: '#fff' }} />
+                  ))}
+                </ScrollView>
+                <View style={s.txtBar}>
+                  <TextInput value={draftTxt} onChangeText={setDraftTxt} placeholder="Add text overlay..." placeholderTextColor="#ccc" style={s.txtInp} />
+                  <TouchableOpacity onPress={() => { if (draftTxt.trim()) setTextItems((p) => [...p, { id: `t_${Date.now()}`, text: draftTxt.trim(), color: textColor, bg: TEXT_BGS[textBgIdx], size: 22, y: 140 + p.length * 46 }]); setDraftTxt(''); setAskTxt(false); }} style={s.addTxtBtn}>
+                    <Text style={{ color: BRAND_TEXT, fontWeight: '800' }}>Done</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             )}
 
@@ -429,14 +591,21 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
         {mode !== 'pick' && (
           <View style={s.bottomPanel}>
             {drawMode ? (
-              <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', marginBottom: 10 }}>
-                {(['pen', 'highlighter', 'eraser'] as const).map((t) => (
-                  <TouchableOpacity key={t} onPress={() => setDrawTool(t)} style={[s.fChip, drawTool === t && { borderColor: BRAND }]}>
-                    <Text style={{ color: '#fff', fontSize: 12, textTransform: 'capitalize' }}>{t}</Text>
-                  </TouchableOpacity>
-                ))}
-                <TouchableOpacity onPress={() => { if (strokes.length) { setUndoneStrokes((u) => [...u, strokes[strokes.length - 1]]); setStrokes((p) => p.slice(0, -1)); } }}><Ionicons name="arrow-undo" size={20} color="#fff" /></TouchableOpacity>
-                <TouchableOpacity onPress={() => { if (undoneStrokes.length) { setStrokes((p) => [...p, undoneStrokes[undoneStrokes.length - 1]]); setUndoneStrokes((u) => u.slice(0, -1)); } }}><Ionicons name="arrow-redo" size={20} color="#fff" /></TouchableOpacity>
+              <View style={{ gap: 8, marginBottom: 10 }}>
+                <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around' }}>
+                  {(['pen', 'highlighter', 'eraser'] as const).map((t) => (
+                    <TouchableOpacity key={t} onPress={() => setDrawTool(t)} style={[s.fChip, drawTool === t && { borderColor: BRAND }]}>
+                      <Text style={{ color: '#fff', fontSize: 12, textTransform: 'capitalize' }}>{t}</Text>
+                    </TouchableOpacity>
+                  ))}
+                  <TouchableOpacity onPress={() => { if (strokes.length) { setUndoneStrokes((u) => [...u, strokes[strokes.length - 1]]); setStrokes((p) => p.slice(0, -1)); } }}><Ionicons name="arrow-undo" size={20} color="#fff" /></TouchableOpacity>
+                  <TouchableOpacity onPress={() => { if (undoneStrokes.length) { setStrokes((p) => [...p, undoneStrokes[undoneStrokes.length - 1]]); setUndoneStrokes((u) => u.slice(0, -1)); } }}><Ionicons name="arrow-redo" size={20} color="#fff" /></TouchableOpacity>
+                </View>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 14 }}>
+                  {PALETTE.map((col) => (
+                    <TouchableOpacity key={col} onPress={() => setDrawColor(col)} style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: col, borderWidth: drawColor === col ? 2 : 1, borderColor: '#fff' }} />
+                  ))}
+                </ScrollView>
               </View>
             ) : mode === 'text' ? (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 12, marginBottom: 10 }}>
@@ -480,6 +649,7 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
           onSelect={(st) => {
             if (st.type === 'music') setStickers((p) => [...p.filter((x) => x.type !== 'music'), st]);
             else setStickers((p) => [...p, st]);
+            setSelectedStickerId(st.id);
           }}
           onClose={() => { setStickerOpen(false); setStickerTab(null); }}
         />
@@ -497,9 +667,13 @@ const s = StyleSheet.create({
   pTxt: { color: '#fff', fontWeight: '700' },
   pTxtDark: { color: BRAND_TEXT, fontWeight: '800' },
   draftRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#1F2937', padding: 12, borderRadius: 12, marginBottom: 8 },
-  overlayBox: { position: 'absolute', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10 },
-  stBadge: { position: 'absolute', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 12, zIndex: 15 },
-  txtBar: { position: 'absolute', bottom: 20, width: '90%', flexDirection: 'row', gap: 8, alignItems: 'center' },
+  overlayBox: { position: 'absolute', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10, zIndex: 14 },
+  stWrap: { position: 'absolute', borderRadius: 14, zIndex: 15 },
+  stickerCtrl: { position: 'absolute', top: 10, alignSelf: 'center', flexDirection: 'row', gap: 8, backgroundColor: 'rgba(0,0,0,0.72)', padding: 6, borderRadius: 20, zIndex: 25 },
+  ctrlBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.18)', alignItems: 'center', justifyContent: 'center' },
+  ctrlTxt: { color: '#fff', fontWeight: '800', fontSize: 12 },
+  txtWrap: { position: 'absolute', bottom: 16, width: '92%', zIndex: 25 },
+  txtBar: { flexDirection: 'row', gap: 8, alignItems: 'center' },
   txtInp: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', color: '#fff', borderRadius: 12, padding: 12 },
   addTxtBtn: { backgroundColor: BRAND, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 12 },
   loader: { ...StyleSheet.absoluteFillObject, backgroundColor: 'rgba(0,0,0,0.72)', justifyContent: 'center', alignItems: 'center', zIndex: 30 },
