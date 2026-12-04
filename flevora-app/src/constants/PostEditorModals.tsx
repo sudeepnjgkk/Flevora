@@ -17,6 +17,65 @@ function EditorVideo({ uri, muted }: { uri: string; muted: boolean }) {
   return <VideoView player={player} style={{ width: '100%', height: '100%' }} contentFit="cover" nativeControls />;
 }
 
+export function EditCoverModal({
+  visible, slide, onUpdate, onClose,
+}: {
+  visible: boolean; slide?: MediaSlide; onUpdate: (patch: Partial<MediaSlide>) => void; onClose: () => void;
+}) {
+  if (!visible || !slide) return null;
+  const pickFromRoll = async () => {
+    const res = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], allowsEditing: true, aspect: [9, 16], quality: 0.85 });
+    if (!res.canceled && res.assets[0]) onUpdate({ coverUri: res.assets[0].uri });
+  };
+
+  return (
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <View style={[s.wrap, { backgroundColor: '#000' }]}>
+        <View style={[s.hdr, { borderBottomColor: '#222' }]}>
+          <TouchableOpacity onPress={onClose}><Ionicons name="arrow-back" size={24} color="#fff" /></TouchableOpacity>
+          <Text style={[s.title, { color: '#fff' }]}>Edit cover</Text>
+          <TouchableOpacity onPress={onClose}><Text style={{ color: '#60A5FA', fontWeight: '800', fontSize: 15 }}>Done</Text></TouchableOpacity>
+        </View>
+        <Text style={{ color: '#9CA3AF', fontSize: 12, textAlign: 'center', marginTop: 10 }}>
+          Select a cover image from your video or camera roll.
+        </Text>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 }}>
+          <View style={{ width: 220, height: 360, borderRadius: 16, overflow: 'hidden', backgroundColor: '#111', borderWidth: 1, borderColor: '#333' }}>
+            {slide.coverUri ? (
+              <Image source={{ uri: slide.coverUri }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+            ) : slide.type === 'video' ? (
+              <EditorVideo uri={slide.uri} muted />
+            ) : (
+              <Image source={{ uri: slide.uri }} style={{ width: '100%', height: '100%' }} resizeMode="cover" />
+            )}
+          </View>
+        </View>
+        {slide.type === 'video' && (
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 10, paddingHorizontal: 20, marginBottom: 14 }}>
+            {[0, 2, 5, 10].map((sec) => {
+              const active = !slide.coverUri && (slide.coverSec || 0) === sec;
+              return (
+                <TouchableOpacity
+                  key={sec}
+                  onPress={() => onUpdate({ coverUri: undefined, coverSec: sec })}
+                  style={[s.chip, { backgroundColor: active ? BRAND : '#1F2937', borderWidth: 1.5, borderColor: active ? BRAND : '#374151' }]}
+                >
+                  <Text style={{ color: active ? BRAND_TEXT : '#fff', fontWeight: '800', fontSize: 12 }}>Frame {sec}s</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        )}
+        <View style={{ padding: 16, paddingBottom: 30 }}>
+          <TouchableOpacity onPress={pickFromRoll} style={{ backgroundColor: '#3B82F6', paddingVertical: 14, borderRadius: 12, alignItems: 'center' }}>
+            <Text style={{ color: '#fff', fontWeight: '800', fontSize: 15 }}>Add from camera roll</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 export function PhotoVideoEditorModal({
   visible, slides, setSlides, aspectRatio, setAspectRatio,
   users = [], myUid = '', photoTags = [], setPhotoTags, onClose,
@@ -144,7 +203,8 @@ export function PhotoVideoEditorModal({
               </>
             )}
           </View>
-                    {slides.length > 1 && (
+
+          {slides.length > 1 && (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
               <TouchableOpacity onPress={() => moveSlide(-1)} style={[s.chip, { backgroundColor: c.input }]}><Text style={{ color: c.text, fontWeight: '700' }}>← Move</Text></TouchableOpacity>
               <TouchableOpacity onPress={() => moveSlide(1)} style={[s.chip, { backgroundColor: c.input }]}><Text style={{ color: c.text, fontWeight: '700' }}>Move →</Text></TouchableOpacity>
@@ -261,7 +321,8 @@ export function TagAndCollabModal({
 
 export function AdvancedSettingsModal({
   visible, slides, setSlides, hideLikes, setHideLikes, hideViews, setHideViews,
-  commentsOff, setCommentsOff, allowReshare, setAllowReshare, onClose,
+  commentsOff, setCommentsOff, allowReshare, setAllowReshare,
+  publishMode, setPublishMode, onOpenSchedulePicker, scheduleLabel, onClose,
 }: any) {
   const { c } = useTheme();
   return (
@@ -269,15 +330,37 @@ export function AdvancedSettingsModal({
       <View style={[s.wrap, { backgroundColor: c.background }]}>
         <View style={[s.hdr, { borderBottomColor: c.border }]}>
           <TouchableOpacity onPress={onClose}><Ionicons name="arrow-back" size={24} color={c.text} /></TouchableOpacity>
-          <Text style={[s.title, { color: c.text }]}>Advanced Settings</Text>
+          <Text style={[s.title, { color: c.text }]}>More options</Text>
           <View style={{ width: 24 }} />
         </View>
-        <ScrollView contentContainerStyle={{ padding: 16, gap: 14 }}>
+        <ScrollView contentContainerStyle={{ padding: 16, gap: 16 }}>
+          {typeof setPublishMode === 'function' && (
+            <View style={{ gap: 8 }}>
+              <Text style={{ color: c.muted, fontSize: 12, fontWeight: '700' }}>SHARING PREFERENCES</Text>
+              <View style={s.swRow}>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: c.text, fontSize: 15, fontWeight: '600' }}>Schedule this post / reel</Text>
+                  {publishMode === 'schedule' && !!scheduleLabel && (
+                    <Text style={{ color: BRAND, fontSize: 12, fontWeight: '700' }}>{scheduleLabel}</Text>
+                  )}
+                </View>
+                <Switch
+                  value={publishMode === 'schedule'}
+                  onValueChange={(v) => {
+                    if (v) { setPublishMode('schedule'); onOpenSchedulePicker?.(); }
+                    else setPublishMode('now');
+                  }}
+                  trackColor={{ true: BRAND }}
+                />
+              </View>
+            </View>
+          )}
+          <Text style={{ color: c.muted, fontSize: 12, fontWeight: '700' }}>HOW OTHERS CAN INTERACT</Text>
           {[
             ['Hide like count on this post', hideLikes, setHideLikes],
             ['Hide view count on this post', hideViews, setHideViews],
             ['Turn off commenting', commentsOff, setCommentsOff],
-            ['Allow sharing / reposting', allowReshare, setAllowReshare],
+            ['Allow reshare & remix', allowReshare, setAllowReshare],
           ].map(([label, val, setter]: any) => (
             <View key={String(label)} style={s.swRow}>
               <Text style={{ color: c.text, fontSize: 15, flex: 1 }}>{label}</Text>
@@ -313,7 +396,7 @@ export function PostPreviewModal({
         <View style={[s.hdr, { borderBottomColor: c.border }]}>
           <TouchableOpacity onPress={onClose}><Ionicons name="arrow-back" size={24} color={c.text} /></TouchableOpacity>
           <Text style={[s.title, { color: c.text }]}>Final Preview ({aspectRatio})</Text>
-          <TouchableOpacity onPress={() => { onClose(); onPublish(); }}><Text style={{ color: BRAND, fontWeight: '800', fontSize: 15 }}>Publish</Text></TouchableOpacity>
+          <TouchableOpacity onPress={() => { onClose(); onPublish(); }}><Text style={{ color: BRAND, fontWeight: '800', fontSize: 15 }}>Share</Text></TouchableOpacity>
         </View>
         <ScrollView>
           <View style={{ padding: 12, flexDirection: 'row', alignItems: 'center', gap: 10 }}>
