@@ -21,7 +21,7 @@ export interface PostCapabilities {
 export const DEFAULT_POST_CAPABILITIES: PostCapabilities = {
   planMode: 'spark',
   cloudinaryUpload: true,
-  musicProvider: false,
+  musicProvider: true,
   placesProvider: false,
   videoTrimming: false,
 };
@@ -34,7 +34,7 @@ export async function detectPostCapabilities(): Promise<PostCapabilities> {
     return {
       planMode: d.blazeEnabled === true ? 'blaze' : 'spark',
       cloudinaryUpload: true,
-      musicProvider: Boolean(d.musicProvider),
+      musicProvider: d.musicProvider !== false,
       placesProvider: Boolean(d.placesProvider),
       videoTrimming: false,
     };
@@ -109,54 +109,62 @@ export interface PostDraft {
   hideViewCount: boolean;
   commentsDisabled: boolean;
   allowReshare: boolean;
+  audioTrack?: any;
+  audioTitle?: string;
+  aiLabel?: boolean;
+  textOverlays?: any[];
+  stickers?: any[];
   updatedAt: number;
 }
 
 const POST_STRINGS = {
   English: {
-    newPost: 'New Post',
+    newPost: 'New post',
+    newReel: 'New reel',
     gallery: 'Gallery',
     camera: 'Camera',
     crop: 'Crop',
     editMedia: 'Edit Media',
     preview: 'Preview',
-    publish: 'Publish Post',
-    saveDraft: 'Save Draft',
+    publish: 'Share',
+    saveDraft: 'Save draft',
     drafts: 'Drafts',
-    tagPeople: 'Tag People & Collaborators',
-    advanced: 'Advanced Settings',
+    tagPeople: 'Tag people',
+    advanced: 'More options',
     musicUnavailable: 'Music selection requires a licensed music provider (not configured yet).',
-    publishedTitle: 'Post Published!',
+    publishedTitle: 'Shared!',
   },
   Hindi: {
     newPost: 'नई पोस्ट',
+    newReel: 'नई रील',
     gallery: 'गैलरी',
     camera: 'कैमरा',
     crop: 'क्रॉप',
     editMedia: 'मीडिया एडिट करें',
     preview: 'प्रीव्यू',
-    publish: 'पोस्ट शेयर करें',
+    publish: 'शेयर करें',
     saveDraft: 'ड्राफ्ट सेव करें',
     drafts: 'ड्राफ्ट्स',
-    tagPeople: 'लोगों को टैग / कोलैब करें',
-    advanced: 'एडवांस्ड सेटिंग्स',
+    tagPeople: 'लोगों को टैग करें',
+    advanced: 'अधिक विकल्प',
     musicUnavailable: 'म्यूज़िक के लिए लाइसेंस्ड म्यूज़िक प्रोवाइडर ज़रूरी है।',
-    publishedTitle: 'पोस्ट पब्लिश हो गई!',
+    publishedTitle: 'शेयर हो गया!',
   },
   Hinglish: {
-    newPost: 'Nayi Post',
+    newPost: 'New post',
+    newReel: 'New reel',
     gallery: 'Gallery',
     camera: 'Camera',
     crop: 'Crop',
     editMedia: 'Media Edit Karo',
     preview: 'Preview',
-    publish: 'Post Publish Karo',
-    saveDraft: 'Draft Save Karo',
+    publish: 'Share',
+    saveDraft: 'Save draft',
     drafts: 'Drafts',
-    tagPeople: 'Tag People & Collaborators',
-    advanced: 'Advanced Settings',
+    tagPeople: 'Tag people',
+    advanced: 'More options',
     musicUnavailable: 'Music ke liye licensed music provider configured hona zaroori hai.',
-    publishedTitle: 'Post Publish Ho Gayi!',
+    publishedTitle: 'Share Ho Gaya!',
   },
 };
 
@@ -232,7 +240,8 @@ export async function deletePostDraft(uid: string, draftId: string): Promise<voi
 export async function publishPostToFirestore({
   uid, userData, slides, uploadedUrls, coverUrl = '', aspectRatio, caption, location,
   taggedUids, photoTags = [], collaboratorUids, audience, hideLikeCount, hideViewCount,
-  commentsDisabled, allowReshare, remixOf, allUsers,
+  commentsDisabled, allowReshare, remixOf, audioTrack = null, audioTitle = '',
+  aiLabel = false, textOverlays = [], stickers = [], allUsers,
 }: {
   uid: string; userData: any; slides: MediaSlide[]; uploadedUrls: string[]; coverUrl?: string;
   aspectRatio: string; caption: string; location: string;
@@ -241,6 +250,8 @@ export async function publishPostToFirestore({
   hideLikeCount: boolean; hideViewCount: boolean;
   commentsDisabled: boolean; allowReshare: boolean;
   remixOf?: { postId: string; username: string } | null;
+  audioTrack?: any; audioTitle?: string; aiLabel?: boolean;
+  textOverlays?: any[]; stickers?: any[];
   allUsers: any[];
 }) {
   const hashtags = Array.from(new Set((caption.match(/#\w+/g) || []).map((h) => h.toLowerCase())));
@@ -282,6 +293,11 @@ export async function publishPostToFirestore({
     hideViewCount,
     commentsDisabled,
     allowReshare,
+    aiLabel: Boolean(aiLabel),
+    ...(audioTrack ? { audioTrack } : {}),
+    ...(audioTitle.trim() ? { audioTitle: audioTitle.trim() } : audioTrack?.title ? { audioTitle: audioTrack.title } : {}),
+    ...(textOverlays.length ? { textOverlays } : {}),
+    ...(stickers.length ? { stickers } : {}),
     ...(remixOf ? { remixOf } : {}),
     likes: [],
     reposts: [],
