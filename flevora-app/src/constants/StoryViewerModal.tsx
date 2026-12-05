@@ -54,7 +54,8 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
   const musicData = story?.musicTrack || (Array.isArray(story?.stickers) ? story.stickers.find((st: any) => st.type === 'music')?.data : null);
 
   const player = useVideoPlayer('', (p) => {
-    p.loop = true;
+    p.loop = false;
+    p.timeUpdateEventInterval = 0.1;
     p.muted = muted;
   });
 
@@ -69,9 +70,11 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
       try { player.pause(); } catch {}
       return;
     }
+    setProgress(0);
     try {
       player.replace(story.mediaUrl);
-      player.loop = true;
+      player.loop = false;
+      player.timeUpdateEventInterval = 0.1;
       player.muted = muted;
       if (!paused) player.play();
     } catch {}
@@ -81,16 +84,34 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
     try { player.muted = muted; } catch {}
   }, [muted, player]);
 
+  const modalBlocked = paused || showMore || showActivity || showComments || showShare || showHL || showMention || showSettings || showNew;
+
   useEffect(() => {
-    if (!visible || story?.mediaType !== 'video' || paused || showMore || showActivity || showComments) {
+    if (!visible || story?.mediaType !== 'video') return;
+    if (modalBlocked) {
       try { player.pause(); } catch {}
     } else {
       try { player.play(); } catch {}
     }
-  }, [visible, story?.id, paused, showMore, showActivity, showComments]);
+  }, [visible, story?.id, story?.mediaType, modalBlocked]);
 
   useEffect(() => {
-    const blocked = !visible || !musicData?.streamUrl || paused || muted || showMore || showActivity || showComments || showShare || showHL || showMention || showSettings || showNew;
+    if (!visible || story?.mediaType !== 'video' || typeof player?.addListener !== 'function') return;
+    const s1 = player.addListener('timeUpdate', ({ currentTime }) => {
+      const dur = player.duration || 0;
+      if (dur > 0) {
+        setProgress(Math.min(100, Math.max(0, (currentTime / dur) * 100)));
+      }
+    });
+    const s2 = player.addListener('playToEnd', () => {
+      if (idx < stories.length - 1) setIdx((i: number) => i + 1);
+      else onClose();
+    });
+    return () => { s1?.remove?.(); s2?.remove?.(); };
+  }, [visible, story?.id, story?.mediaType, idx, stories?.length, player]);
+
+  useEffect(() => {
+    const blocked = !visible || !musicData?.streamUrl || muted || modalBlocked;
     if (blocked) {
       try { musicPlayer.pause(); } catch {}
       return;
@@ -104,7 +125,7 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
     return () => {
       try { musicPlayer.pause(); } catch {}
     };
-  }, [visible, story?.id, musicData?.streamUrl, paused, muted, showMore, showActivity, showComments, showShare, showHL, showMention, showSettings, showNew]);
+  }, [visible, story?.id, musicData?.streamUrl, muted, modalBlocked]);
 
   useEffect(() => {
     if (!visible) return;
@@ -128,9 +149,8 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
   }, [visible, story?.id, story?.uid, story?.closeFriendsOnly, story?.audience, uid, isOwn]);
 
   useEffect(() => {
-    if (!visible || !story || paused || showMore || showActivity || showComments || showShare || showHL || showMention || showSettings || showNew) return;
+    if (!visible || !story || story.mediaType === 'video' || modalBlocked) return;
     setProgress(0);
-    const step = story.mediaType === 'video' ? 1 : 2;
     const timer = setInterval(() => {
       setProgress((p) => {
         if (p >= 100) {
@@ -138,11 +158,11 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
           else onClose();
           return 0;
         }
-        return p + step;
+        return p + 2;
       });
     }, 100);
     return () => clearInterval(timer);
-  }, [visible, idx, story?.id, paused, showMore, showActivity, showComments, showShare, showHL, showMention, showSettings, showNew]);
+  }, [visible, idx, story?.id, story?.mediaType, modalBlocked]);
     if (!visible || !story) return null;
   const liked = (story.likes || []).includes(uid);
   const replyPolicy = owner?.storySettings?.replies || 'Everyone';
@@ -203,7 +223,7 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
 
   return (
     <Modal visible={visible} animationType="fade" onRequestClose={onClose}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={[s.wrap, { backgroundColor: story.bgColor || '#000' }]}>
+      <KeyboardAvoidingView behavior="padding" style={[s.wrap, { backgroundColor: story.bgColor || '#000' }]}>
         {story.mediaType === 'video' ? (
           <VideoView player={player} style={StyleSheet.absoluteFill} contentFit="cover" nativeControls={false} surfaceType="textureView" />
         ) : story.mediaType === 'text' ? (
@@ -296,7 +316,7 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
         )}
 
         <Modal visible={showComments} transparent animationType="slide" onRequestClose={() => setShowComments(false)}>
-          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={s.cBg}><View style={s.cSheet}>
+          <KeyboardAvoidingView behavior="padding" style={s.cBg}><View style={s.cSheet}>
             <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 }}><Text style={{ fontWeight: '700', fontSize: 16 }}>Comments</Text><TouchableOpacity onPress={() => setShowComments(false)}><Ionicons name="close" size={22} /></TouchableOpacity></View>
             <FlatList data={story.comments || []} keyExtractor={(_, i) => String(i)} renderItem={({ item }) => <Text style={{ paddingVertical: 6 }}><Text style={{ fontWeight: '700' }}>@{item.username} </Text>{item.text}</Text>} />
             <View style={{ flexDirection: 'row', gap: 8 }}><TextInput value={cmtTxt} onChangeText={setCmtTxt} placeholder="Add comment..." style={s.cInp} /><TouchableOpacity onPress={() => addComment(cmtTxt)} style={{ backgroundColor: BRAND, borderRadius: 10, paddingHorizontal: 14, justifyContent: 'center' }}><Text style={{ color: BRAND_TEXT, fontWeight: '800' }}>Post</Text></TouchableOpacity></View>
