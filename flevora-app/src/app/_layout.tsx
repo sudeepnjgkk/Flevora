@@ -7,7 +7,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as WebBrowser from 'expo-web-browser';
 import * as Google from 'expo-auth-session/providers/google';
 import * as Notifications from 'expo-notifications';
-import { View, Image, StyleSheet, ActivityIndicator, Alert, AppState } from 'react-native';
+import { View, Image, StyleSheet, ActivityIndicator, Alert, AppState, Pressable } from 'react-native';
 import {
   onAuthStateChanged, signOut, GoogleAuthProvider, signInWithCredential, User,
 } from 'firebase/auth';
@@ -24,6 +24,7 @@ import { PushPermissionModal } from '../constants/PushPermissionModal';
 import { ErrorBoundary } from '../constants/ErrorBoundary';
 import { AuthScreen } from '../constants/AuthScreen';
 import { DmCallOverlayModal } from '../constants/DmCallOverlayModal';
+import { AccountSwitcherModal } from '../constants/AccountSwitcherModal';
 import {
   SavedAccountEntry, SwitchIntent, getPendingSwitchIntent, loadSavedAccounts,
   setPendingSwitchIntent, upsertSavedAccount,
@@ -42,6 +43,7 @@ function AppContent() {
   const [loading, setLoading] = useState(true);
   const [pushPromptOpen, setPushPromptOpen] = useState(false);
   const [incomingCall, setIncomingCall] = useState<any>(null);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
   const [savedAccounts, setSavedAccounts] = useState<SavedAccountEntry[]>([]);
   const [switchIntent, setSwitchIntent] = useState<SwitchIntent | null>(null);
   const prevUidRef = useRef<string>('');
@@ -219,6 +221,13 @@ function AppContent() {
         <Tabs.Screen
           name="profile"
           options={{
+            tabBarButton: (props: any) => (
+              <Pressable
+                {...props}
+                onLongPress={() => setSwitcherOpen(true)}
+                delayLongPress={320}
+              />
+            ),
             tabBarIcon: ({ focused }) => avatar ? (
               <Image source={{ uri: avatar }} style={[styles.tabAv, focused && { borderColor: c.text, borderWidth: 2 }]} />
             ) : (
@@ -231,6 +240,7 @@ function AppContent() {
         <Tabs.Screen name="notification" options={{ href: null }} />
         <Tabs.Screen name="settings" options={{ href: null }} />
       </Tabs>
+      <AccountSwitcherModal visible={switcherOpen} currentUid={user.uid} onClose={() => setSwitcherOpen(false)} />
       <PushPermissionModal visible={pushPromptOpen} uid={user.uid} onClose={() => setPushPromptOpen(false)} />
       {incomingCall && <DmCallOverlayModal visible={!!incomingCall} initialCall={incomingCall} myUid={user.uid} onClose={() => setIncomingCall(null)} />}
     </>
