@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, FlatList, Image, StyleSheet, Alert, Linking } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, FlatList, Image, StyleSheet, Alert, Linking, KeyboardAvoidingView } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { AudioModule, RecordingPresets, useAudioPlayer, useAudioRecorder } from 'expo-audio';
@@ -106,6 +106,7 @@ export function DmChatRoom({ myUid, me, chatId: propChatId, convo, targetUid, ta
       setCallingBusy(false);
     }
   };
+
   const sendMsg = async (mediaUrl = '', mediaType = 'text', extraData?: Record<string, any>) => {
     const body = extraData?.textOverride !== undefined ? extraData.textOverride : text.trim();
     if (blocked || (!body && !mediaUrl && !extraData?.stickerData && !extraData?.musicData)) return;
@@ -201,9 +202,8 @@ export function DmChatRoom({ myUid, me, chatId: propChatId, convo, targetUid, ta
     setTimeout(() => setHighlightedMsgId(''), 2500);
     try { listRef.current?.scrollToIndex({ index: idx, animated: true, viewPosition: 0.5 }); } catch {}
   };
-
-  return (
-    <View style={{ flex: 1, backgroundColor: c.background }}>
+    return (
+    <KeyboardAvoidingView behavior="padding" style={{ flex: 1, backgroundColor: c.background }}>
       <View style={[s.hdr, { borderBottomColor: c.border }]}>
         <TouchableOpacity onPress={onBack} hitSlop={10}><Ionicons name="arrow-back" size={24} color={c.text} /></TouchableOpacity>
         <TouchableOpacity onPress={() => !isGroup && targetUid && router.push(`/user/${targetUid}` as any)} style={{ flexDirection: 'row', alignItems: 'center', gap: 10, flex: 1 }}>
@@ -224,6 +224,7 @@ export function DmChatRoom({ myUid, me, chatId: propChatId, convo, targetUid, ta
         inverted
         data={visibleMsgs}
         keyExtractor={(i) => i.id}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={{ padding: 14 }}
         onScrollToIndexFailed={() => {}}
         ListEmptyComponent={<Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>Say hi to start the conversation!</Text>}
@@ -360,7 +361,7 @@ export function DmChatRoom({ myUid, me, chatId: propChatId, convo, targetUid, ta
         onLeaveOrDelete={() => { updateDoc(doc(db, 'users', myUid), { hiddenChats: arrayUnion(targetUid || chatId) }); onBack(); }}
       />
       {activeCall && <DmCallOverlayModal visible={!!activeCall} initialCall={activeCall} myUid={myUid} onClose={() => setActiveCall(null)} />}
-    </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -378,4 +379,4 @@ const s = StyleSheet.create({
   inpBar: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 12, paddingVertical: 10, borderTopWidth: 0.5 },
   inp: { flex: 1, borderWidth: 1, borderRadius: 22, paddingHorizontal: 14, paddingVertical: 8, fontSize: 14, maxHeight: 90 },
 });
-                                                                 
+        
