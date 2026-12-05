@@ -38,7 +38,7 @@ const H = Dimensions.get('window').height - 56;
 
 function ReelItem({
   item, active, isNext, focused, appActive, autoplayAllowed, preferLite, lowerQualityPreviews,
-  tapToPlayLabel, videoFailedLabel, retryLabel, me, owner, autoScroll, onToggleAutoScroll, onNextReel,
+  muted, onToggleMute, tapToPlayLabel, videoFailedLabel, retryLabel, me, owner, autoScroll, onToggleAutoScroll, onNextReel,
   onComment, onShare, onLikes, onRepostToast, onSaveSheet, onOpenMoreModal, onInterested,
   onHideCreator, onArchiveReel, onDeleteReel,
 }: any) {
@@ -46,7 +46,6 @@ function ReelItem({
   const uid = auth.currentUser?.uid || '';
   const [paused, setPaused] = useState(false);
   const [manualStarted, setManualStarted] = useState(false);
-  const [muted, setMuted] = useState(false);
   const [screenLocked, setScreenLocked] = useState(false);
   const [buffering, setBuffering] = useState(false);
   const [videoErr, setVideoErr] = useState(false);
@@ -312,7 +311,7 @@ function ReelItem({
 
       {!fullscreen && !screenLocked && (
         <>
-          <TouchableOpacity onPress={() => setMuted((m) => !m)} style={s.muteBtn}>
+          <TouchableOpacity onPress={onToggleMute} style={s.muteBtn}>
             <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={18} color="#fff" />
           </TouchableOpacity>
 
@@ -372,7 +371,7 @@ function ReelItem({
         paused={paused}
         onTogglePause={() => setPaused((p) => !p)}
         muted={muted}
-        onToggleMute={() => setMuted((m) => !m)}
+        onToggleMute={onToggleMute}
         speed={speed}
         onChangeSpeed={(sp: number) => setSpeed(sp)}
         autoScroll={autoScroll}
@@ -407,6 +406,7 @@ export default function ReelsScreen() {
   const listRef = useRef<FlatList>(null);
   const [focused, setFocused] = useState(true);
   const [appActive, setAppActive] = useState(true);
+  const [reelsMuted, setReelsMuted] = useState(false);
   const [autoScroll, setAutoScroll] = useState(false);
   const [feedTab, setFeedTab] = useState<'forYou' | 'following'>('forYou');
   const [reels, setReels] = useState<any[]>([]);
@@ -540,6 +540,8 @@ export default function ReelsScreen() {
             autoplayAllowed={policy.autoplayAllowed}
             preferLite={policy.preferLiteQuality}
             lowerQualityPreviews={policy.lowerQualityPreviews}
+            muted={reelsMuted}
+            onToggleMute={() => setReelsMuted((m) => !m)}
             tapToPlayLabel={VL.tapToPlay}
             videoFailedLabel={VL.videoFailed}
             retryLabel={VL.retry}
