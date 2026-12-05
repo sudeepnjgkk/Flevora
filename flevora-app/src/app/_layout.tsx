@@ -1,13 +1,16 @@
 import { registerGlobals } from '@livekit/react-native';
 try { registerGlobals(); } catch {}
 
-import React, { useEffect, useRef, useState } from 'react';
-import { Tabs, useRouter } from 'expo-router';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Tabs, usePathname, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as WebBrowser from 'expo-web-browser';
 import * as Google from 'expo-auth-session/providers/google';
 import * as Notifications from 'expo-notifications';
-import { View, Image, StyleSheet, ActivityIndicator, Alert, AppState, Pressable } from 'react-native';
+import {
+  View, Image, StyleSheet, ActivityIndicator, Alert, AppState, Pressable,
+  PanResponder, Animated, Dimensions,
+} from 'react-native';
 import {
   onAuthStateChanged, signOut, GoogleAuthProvider, signInWithCredential, User,
 } from 'firebase/auth';
@@ -35,8 +38,12 @@ WebBrowser.maybeCompleteAuthSession();
 const GOOGLE_WEB_CLIENT_ID = '506028452820-ogmgf2cshvpsd1b0639aa9m95d81t3u8.apps.googleusercontent.com';
 const GOOGLE_ANDROID_CLIENT_ID = '506028452820-aklgfkfhk631nhctjg1crorgl8a31qkf.apps.googleusercontent.com';
 
+const SWIPE_TABS = ['/', '/reels', '/messages', '/explore', '/profile'] as const;
+const SCREEN_W = Dimensions.get('window').width;
+
 function AppContent() {
   const router = useRouter();
+  const pathname = usePathname();
   const { c } = useTheme();
   const [user, setUser] = useState<User | null>(null);
   const [avatar, setAvatar] = useState('');
@@ -48,6 +55,44 @@ function AppContent() {
   const [switchIntent, setSwitchIntent] = useState<SwitchIntent | null>(null);
   const prevUidRef = useRef<string>('');
   const pendingRouteRef = useRef<{ route: string; targetUid?: string } | null>(null);
+  const swipeX = useRef(new Animated.Value(0)).current;
+  const pathRef = useRef(pathname);
+  pathRef.current = pathname;
+
+  const tabSwipeResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => false,
+        onMoveShouldSetPanResponder: (_, g) => {
+          const curIdx = SWIPE_TABS.indexOf(pathRef.current as any);
+          if (curIdx === -1) return false;
+          return Math.abs(g.dx) > 34 && Math.abs(g.dx) > Math.abs(g.dy) * 1.8;
+        },
+        onPanResponderMove: (_, g) => {
+          const curIdx = SWIPE_TABS.indexOf(pathRef.current as any);
+          if (curIdx === -1) return;
+          if ((curIdx === 0 && g.dx > 0) || (curIdx === SWIPE_TABS.length - 1 && g.dx < 0)) {
+            swipeX.setValue(g.dx * 0.08);
+          } else {
+            swipeX.setValue(Math.max(-SCREEN_W * 0.22, Math.min(SCREEN_W * 0.22, g.dx * 0.28)));
+          }
+        },
+        onPanResponderRelease: (_, g) => {
+          const curIdx = SWIPE_TABS.indexOf(pathRef.current as any);
+          Animated.spring(swipeX, { toValue: 0, useNativeDriver: true, speed: 22, bounciness: 0 }).start();
+          if (curIdx === -1) return;
+          if (g.dx < -55 && curIdx < SWIPE_TABS.length - 1) {
+            router.navigate(SWIPE_TABS[curIdx + 1] as any);
+          } else if (g.dx > 55 && curIdx > 0) {
+            router.navigate(SWIPE_TABS[curIdx - 1] as any);
+          }
+        },
+        onPanResponderTerminate: () => {
+          Animated.spring(swipeX, { toValue: 0, useNativeDriver: true, speed: 22, bounciness: 0 }).start();
+        },
+      }),
+    [router, swipeX]
+  );
 
   const [request, response, promptAsync] = Google.useIdTokenAuthRequest({
     androidClientId: GOOGLE_ANDROID_CLIENT_ID,
@@ -107,8 +152,7 @@ function AppContent() {
     });
     return () => { unsub(); sub.remove(); tokSub.remove(); };
   }, []);
-
-  useEffect(() => {
+    useEffect(() => {
     Notifications.getLastNotificationResponseAsync().then((res) => {
       const data = res?.notification?.request?.content?.data as any;
       const route = resolvePushDestination(data);
@@ -205,19 +249,23 @@ function AppContent() {
   }
 
   return (
-    <>
+    <Animated.View style={{ flex: 1, transform: [{ translateX: swipeX }] }} {...tabSwipeResponder.panHandlers}>
       <Tabs
         key={user.uid}
         backBehavior="history"
         screenOptions={{
-          headerShown: false, tabBarShowLabel: false, tabBarActiveTintColor: c.text, tabBarInactiveTintColor: c.muted,
+          headerShown: false,
+          tabBarShowLabel: false,
+          animation: 'shift',
+          tabBarActiveTintColor: c.text,
+          tabBarInactiveTintColor: c.muted,
           tabBarStyle: { backgroundColor: c.background, borderTopColor: c.border, height: 56 },
         }}
       >
         <Tabs.Screen name="index" options={{ tabBarIcon: ({ color, focused }) => <Ionicons name={focused ? 'home' : 'home-outline'} size={25} color={color as string} /> }} />
         <Tabs.Screen name="reels" options={{ tabBarIcon: ({ color, focused }) => <Ionicons name={focused ? 'play-circle' : 'play-circle-outline'} size={26} color={color as string} /> }} />
         <Tabs.Screen name="messages" options={{ tabBarIcon: ({ color, focused }) => <Ionicons name={focused ? 'paper-plane' : 'paper-plane-outline'} size={24} color={color as string} /> }} />
-        <Tabs.Screen name="explore" options={{ tabBarIcon: ({ color }) => <Ionicons name="search" size={25} color={color as string} /> }} />
+        <Tabs.Screen name="explore" options={{ tabBarIcon: ({ color, focused }) => <Ionicons name={focused ? 'search' : 'search-outline'} size={25} color={color as string} /> }} />
         <Tabs.Screen
           name="profile"
           options={{
@@ -243,7 +291,7 @@ function AppContent() {
       <AccountSwitcherModal visible={switcherOpen} currentUid={user.uid} onClose={() => setSwitcherOpen(false)} />
       <PushPermissionModal visible={pushPromptOpen} uid={user.uid} onClose={() => setPushPromptOpen(false)} />
       {incomingCall && <DmCallOverlayModal visible={!!incomingCall} initialCall={incomingCall} myUid={user.uid} onClose={() => setIncomingCall(null)} />}
-    </>
+    </Animated.View>
   );
 }
 
