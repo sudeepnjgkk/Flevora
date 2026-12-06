@@ -19,6 +19,7 @@ import { toggleSavePost } from '../constants/saveSystem';
 import { PhotoTagCoord, getAspectHeightRatio, updatePublishedPost } from '../constants/postCreationSystem';
 import { FlevoraActionSheet, FlevoraConfirmSheet, SheetActionItem } from '../constants/FlevoraActionSheet';
 import { HomeCarousel, RichCaption } from '../constants/HomeFeedExtras';
+import { useTabFocused } from '../constants/CustomTabBar';
 import {
   getOptimizedVideoUrl, getVideoPosterUrl, resolveVideoPolicy,
   trackVideoPreloadState, videoT,
@@ -137,7 +138,9 @@ export default function HomeScreen() {
   const { lang } = useLang();
   const VL = videoT(lang);
   const uid = auth.currentUser?.uid || '';
+  const tabFocused = useTabFocused(0);
   const [focused, setFocused] = useState(true);
+  const effectiveFocused = tabFocused !== null ? tabFocused : focused;
   const [appActive, setAppActive] = useState(true);
   const [feedMuted, setFeedMuted] = useState(false);
   const [posts, setPosts] = useState<any[]>([]);
@@ -187,7 +190,8 @@ export default function HomeScreen() {
     }, () => {});
     return () => { u1(); u2(); u3(); };
   }, [uid, limitCount]);
-    const toggleLike = (post: any, forceLike = false) => {
+
+  const toggleLike = (post: any, forceLike = false) => {
     const prevLikes: string[] = Array.isArray(post.likes) ? post.likes : [];
     togglePostLike({
       post, myUid: uid, me, targetUser: userMap[post.uid], forceLike,
@@ -379,7 +383,7 @@ export default function HomeScreen() {
                           mediaHeight={mediaHeight}
                           active={item.id === activeId}
                           isNext={item.id === nextVideoPostId && idx === 0}
-                          focused={focused}
+                          focused={effectiveFocused}
                           appActive={appActive}
                           autoplayAllowed={policy.autoplayAllowed}
                           preferLite={policy.preferLiteQuality}
@@ -403,7 +407,7 @@ export default function HomeScreen() {
                     mediaHeight={mediaHeight}
                     active={item.id === activeId}
                     isNext={item.id === nextVideoPostId}
-                    focused={focused}
+                    focused={effectiveFocused}
                     appActive={appActive}
                     autoplayAllowed={policy.autoplayAllowed}
                     preferLite={policy.preferLiteQuality}
