@@ -1,9 +1,17 @@
-import React from 'react';
+import React, { createContext, useContext } from 'react';
 import { View, TouchableOpacity, Image, Text, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect, Circle } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from './theme';
+
+export const TabFocusContext = createContext<number | null>(null);
+
+export function useTabFocused(tabIndex: number): boolean | null {
+  const active = useContext(TabFocusContext);
+  if (active === null) return null;
+  return active === tabIndex;
+}
 
 interface CustomTabBarProps {
   activeIndex: number;
