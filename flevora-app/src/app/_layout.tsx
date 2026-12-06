@@ -3,7 +3,7 @@ try { registerGlobals(); } catch {}
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Tabs, usePathname, useRouter } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import * as WebBrowser from 'expo-web-browser';
 import * as Google from 'expo-auth-session/providers/google';
 import * as Notifications from 'expo-notifications';
@@ -66,29 +66,39 @@ function AppContent() {
         onMoveShouldSetPanResponder: (_, g) => {
           const curIdx = SWIPE_TABS.indexOf(pathRef.current as any);
           if (curIdx === -1) return false;
-          return Math.abs(g.dx) > 34 && Math.abs(g.dx) > Math.abs(g.dy) * 1.8;
+          return Math.abs(g.dx) > 30 && Math.abs(g.dx) > Math.abs(g.dy) * 1.7;
         },
         onPanResponderMove: (_, g) => {
           const curIdx = SWIPE_TABS.indexOf(pathRef.current as any);
           if (curIdx === -1) return;
           if ((curIdx === 0 && g.dx > 0) || (curIdx === SWIPE_TABS.length - 1 && g.dx < 0)) {
-            swipeX.setValue(g.dx * 0.08);
+            swipeX.setValue(g.dx * 0.1);
           } else {
-            swipeX.setValue(Math.max(-SCREEN_W * 0.22, Math.min(SCREEN_W * 0.22, g.dx * 0.28)));
+            swipeX.setValue(Math.max(-SCREEN_W * 0.45, Math.min(SCREEN_W * 0.45, g.dx * 0.55)));
           }
         },
         onPanResponderRelease: (_, g) => {
           const curIdx = SWIPE_TABS.indexOf(pathRef.current as any);
-          Animated.spring(swipeX, { toValue: 0, useNativeDriver: true, speed: 22, bounciness: 0 }).start();
-          if (curIdx === -1) return;
-          if (g.dx < -55 && curIdx < SWIPE_TABS.length - 1) {
+          if (curIdx === -1) {
+            Animated.spring(swipeX, { toValue: 0, useNativeDriver: true, speed: 24, bounciness: 0 }).start();
+            return;
+          }
+          const goNext = (g.dx < -50 || g.vx < -0.45) && curIdx < SWIPE_TABS.length - 1;
+          const goPrev = (g.dx > 50 || g.vx > 0.45) && curIdx > 0;
+          if (goNext) {
             router.navigate(SWIPE_TABS[curIdx + 1] as any);
-          } else if (g.dx > 55 && curIdx > 0) {
+            swipeX.setValue(SCREEN_W * 0.35);
+            Animated.timing(swipeX, { toValue: 0, duration: 170, useNativeDriver: true }).start();
+          } else if (goPrev) {
             router.navigate(SWIPE_TABS[curIdx - 1] as any);
+            swipeX.setValue(-SCREEN_W * 0.35);
+            Animated.timing(swipeX, { toValue: 0, duration: 170, useNativeDriver: true }).start();
+          } else {
+            Animated.spring(swipeX, { toValue: 0, useNativeDriver: true, speed: 24, bounciness: 0 }).start();
           }
         },
         onPanResponderTerminate: () => {
-          Animated.spring(swipeX, { toValue: 0, useNativeDriver: true, speed: 22, bounciness: 0 }).start();
+          Animated.spring(swipeX, { toValue: 0, useNativeDriver: true, speed: 24, bounciness: 0 }).start();
         },
       }),
     [router, swipeX]
@@ -259,13 +269,63 @@ function AppContent() {
           animation: 'shift',
           tabBarActiveTintColor: c.text,
           tabBarInactiveTintColor: c.muted,
-          tabBarStyle: { backgroundColor: c.background, borderTopColor: c.border, height: 56 },
+          tabBarStyle: {
+            position: 'absolute',
+            bottom: 10,
+            left: 14,
+            right: 14,
+            height: 58,
+            borderRadius: 29,
+            backgroundColor: c.card,
+            borderTopWidth: 0.6,
+            borderWidth: 0.6,
+            borderColor: c.border,
+            elevation: 8,
+            shadowColor: '#000',
+            shadowOffset: { width: 0, height: 4 },
+            shadowOpacity: 0.14,
+            shadowRadius: 10,
+            paddingBottom: 0,
+          },
+          tabBarItemStyle: {
+            height: 58,
+            justifyContent: 'center',
+            alignItems: 'center',
+          },
         }}
       >
-        <Tabs.Screen name="index" options={{ tabBarIcon: ({ color, focused }) => <Ionicons name={focused ? 'home' : 'home-outline'} size={25} color={color as string} /> }} />
-        <Tabs.Screen name="reels" options={{ tabBarIcon: ({ color, focused }) => <Ionicons name={focused ? 'play-circle' : 'play-circle-outline'} size={26} color={color as string} /> }} />
-        <Tabs.Screen name="messages" options={{ tabBarIcon: ({ color, focused }) => <Ionicons name={focused ? 'paper-plane' : 'paper-plane-outline'} size={24} color={color as string} /> }} />
-        <Tabs.Screen name="explore" options={{ tabBarIcon: ({ color, focused }) => <Ionicons name={focused ? 'search' : 'search-outline'} size={25} color={color as string} /> }} />
+        <Tabs.Screen
+          name="index"
+          options={{
+            tabBarIcon: ({ color, focused }) => (
+              <MaterialCommunityIcons name={focused ? 'home-variant' : 'home-variant-outline'} size={27} color={color as string} />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="reels"
+          options={{
+            tabBarIcon: ({ color, focused }) => (
+              <MaterialCommunityIcons name={focused ? 'play-box' : 'play-box-outline'} size={26} color={color as string} />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="messages"
+          options={{
+            tabBarIcon: ({ color, focused }) => (
+              <Ionicons name={focused ? 'paper-plane' : 'paper-plane-outline'} size={24} color={color as string} />
+            ),
+          }}
+        />
+        <Tabs.Screen
+          name="explore"
+          options={{
+            tabBarIcon: ({ color, focused }) => (
+              <Ionicons name={focused ? 'search' : 'search-outline'} size={25} color={color as string} />
+            ),
+          }}
+        />
         <Tabs.Screen
           name="profile"
           options={{
@@ -311,5 +371,5 @@ export default function RootLayout() {
 
 const styles = StyleSheet.create({
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
-  tabAv: { width: 26, height: 26, borderRadius: 13 },
+  tabAv: { width: 27, height: 27, borderRadius: 13.5 },
 });
