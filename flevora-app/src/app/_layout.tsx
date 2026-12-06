@@ -1,9 +1,8 @@
 import { registerGlobals } from '@livekit/react-native';
 try { registerGlobals(); } catch {}
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Slot, usePathname, useRouter } from 'expo-router';
-import { NavigationContext, useNavigation } from '@react-navigation/native';
 import PagerView from 'react-native-pager-view';
 import * as WebBrowser from 'expo-web-browser';
 import * as Google from 'expo-auth-session/providers/google';
@@ -28,7 +27,7 @@ import { ErrorBoundary } from '../constants/ErrorBoundary';
 import { AuthScreen } from '../constants/AuthScreen';
 import { DmCallOverlayModal } from '../constants/DmCallOverlayModal';
 import { AccountSwitcherModal } from '../constants/AccountSwitcherModal';
-import { CustomTabBar } from '../constants/CustomTabBar';
+import { CustomTabBar, TabFocusContext } from '../constants/CustomTabBar';
 import {
   SavedAccountEntry, SwitchIntent, getPendingSwitchIntent, loadSavedAccounts,
   setPendingSwitchIntent, upsertSavedAccount,
@@ -46,44 +45,6 @@ const GOOGLE_WEB_CLIENT_ID = '506028452820-ogmgf2cshvpsd1b0639aa9m95d81t3u8.apps
 const GOOGLE_ANDROID_CLIENT_ID = '506028452820-aklgfkfhk631nhctjg1crorgl8a31qkf.apps.googleusercontent.com';
 
 const SWIPE_TABS = ['/', '/reels', '/messages', '/explore', '/profile'] as const;
-
-function TabFocusProxy({ isFocused, children }: { isFocused: boolean; children: React.ReactNode }) {
-  const parentNav = useNavigation<any>();
-  const listenersRef = useRef<{ focus: Set<() => void>; blur: Set<() => void> }>({
-    focus: new Set(),
-    blur: new Set(),
-  });
-  const focusedRef = useRef(isFocused);
-  focusedRef.current = isFocused;
-
-  useEffect(() => {
-    const target = isFocused ? listenersRef.current.focus : listenersRef.current.blur;
-    target.forEach((cb) => {
-      try { cb(); } catch {}
-    });
-  }, [isFocused]);
-
-  const proxyNav = useMemo(() => {
-    if (!parentNav) return parentNav;
-    return {
-      ...parentNav,
-      isFocused: () => focusedRef.current,
-      addListener: (event: string, cb: () => void) => {
-        if (event === 'focus' || event === 'blur') {
-          listenersRef.current[event].add(cb);
-          return () => { listenersRef.current[event].delete(cb); };
-        }
-        return parentNav.addListener ? parentNav.addListener(event, cb) : () => {};
-      },
-    };
-  }, [parentNav]);
-
-  return (
-    <NavigationContext.Provider value={proxyNav}>
-      {children}
-    </NavigationContext.Provider>
-  );
-}
 
 function AppContent() {
   const router = useRouter();
@@ -292,69 +253,51 @@ function AppContent() {
   }
 
   return (
-    <View style={[styles.root, { backgroundColor: c.background }]}>
-      <PagerView
-        key={user.uid}
-        ref={pagerRef}
-        style={[styles.pager, isSubRoute && styles.hidden]}
-        initialPage={0}
-        offscreenPageLimit={2}
-        overdrag={true}
-        onPageSelected={(e) => {
-          const pos = e.nativeEvent.position;
-          setActiveTab(pos);
-          if (pathname !== SWIPE_TABS[pos]) {
-            router.replace(SWIPE_TABS[pos] as any);
-          }
-        }}
-      >
-        <View key="tab-0" style={styles.page}>
-          <TabFocusProxy isFocused={!isSubRoute && activeTab === 0}>
-            <HomeScreen />
-          </TabFocusProxy>
-        </View>
-        <View key="tab-1" style={styles.page}>
-          <TabFocusProxy isFocused={!isSubRoute && activeTab === 1}>
-            <ReelsScreen />
-          </TabFocusProxy>
-        </View>
-        <View key="tab-2" style={styles.page}>
-          <TabFocusProxy isFocused={!isSubRoute && activeTab === 2}>
-            <MessagesScreen />
-          </TabFocusProxy>
-        </View>
-        <View key="tab-3" style={styles.page}>
-          <TabFocusProxy isFocused={!isSubRoute && activeTab === 3}>
-            <ExploreScreen />
-          </TabFocusProxy>
-        </View>
-        <View key="tab-4" style={styles.page}>
-          <TabFocusProxy isFocused={!isSubRoute && activeTab === 4}>
-            <ProfileScreen />
-          </TabFocusProxy>
-        </View>
-      </PagerView>
+    <TabFocusContext.Provider value={isSubRoute ? -1 : activeTab}>
+      <View style={[styles.root, { backgroundColor: c.background }]}>
+        <PagerView
+          key={user.uid}
+          ref={pagerRef}
+          style={[styles.pager, isSubRoute && styles.hidden]}
+          initialPage={0}
+          offscreenPageLimit={2}
+          overdrag={true}
+          onPageSelected={(e) => {
+            const pos = e.nativeEvent.position;
+            setActiveTab(pos);
+            if (pathname !== SWIPE_TABS[pos]) {
+              router.replace(SWIPE_TABS[pos] as any);
+            }
+          }}
+        >
+          <View key="tab-0" style={styles.page}><HomeScreen /></View>
+          <View key="tab-1" style={styles.page}><ReelsScreen /></View>
+          <View key="tab-2" style={styles.page}><MessagesScreen /></View>
+          <View key="tab-3" style={styles.page}><ExploreScreen /></View>
+          <View key="tab-4" style={styles.page}><ProfileScreen /></View>
+        </PagerView>
 
-      {!isSubRoute && (
-        <CustomTabBar
-          activeIndex={activeTab}
-          onSelectTab={handleSelectTab}
-          onLongPressProfile={() => setSwitcherOpen(true)}
-          avatar={avatar}
-          unreadCount={unreadCount}
-        />
-      )}
+        {!isSubRoute && (
+          <CustomTabBar
+            activeIndex={activeTab}
+            onSelectTab={handleSelectTab}
+            onLongPressProfile={() => setSwitcherOpen(true)}
+            avatar={avatar}
+            unreadCount={unreadCount}
+          />
+        )}
 
-      {isSubRoute && (
-        <View style={[StyleSheet.absoluteFill, { backgroundColor: c.background, zIndex: 100 }]}>
-          <Slot />
-        </View>
-      )}
+        {isSubRoute && (
+          <View style={[StyleSheet.absoluteFill, { backgroundColor: c.background, zIndex: 100 }]}>
+            <Slot />
+          </View>
+        )}
 
-      <AccountSwitcherModal visible={switcherOpen} currentUid={user.uid} onClose={() => setSwitcherOpen(false)} />
-      <PushPermissionModal visible={pushPromptOpen} uid={user.uid} onClose={() => setPushPromptOpen(false)} />
-      {incomingCall && <DmCallOverlayModal visible={!!incomingCall} initialCall={incomingCall} myUid={user.uid} onClose={() => setIncomingCall(null)} />}
-    </View>
+        <AccountSwitcherModal visible={switcherOpen} currentUid={user.uid} onClose={() => setSwitcherOpen(false)} />
+        <PushPermissionModal visible={pushPromptOpen} uid={user.uid} onClose={() => setPushPromptOpen(false)} />
+        {incomingCall && <DmCallOverlayModal visible={!!incomingCall} initialCall={incomingCall} myUid={user.uid} onClose={() => setIncomingCall(null)} />}
+      </View>
+    </TabFocusContext.Provider>
   );
 }
 
