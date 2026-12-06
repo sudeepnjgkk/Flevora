@@ -29,6 +29,7 @@ import { AnimatedLikeButton } from '../constants/LikeComponents';
 import { formatLikeCount, togglePostLike } from '../constants/likeSystem';
 import { SaveButton, SaveCollectionSheet } from '../constants/SaveModals';
 import { toggleSavePost } from '../constants/saveSystem';
+import { useTabFocused } from '../constants/CustomTabBar';
 import {
   getOptimizedVideoUrl, getVideoPosterUrl, resolveVideoPolicy,
   trackVideoPreloadState, videoT,
@@ -404,7 +405,9 @@ export default function ReelsScreen() {
   const VL = videoT(lang);
   const uid = auth.currentUser?.uid || '';
   const listRef = useRef<FlatList>(null);
+  const tabFocused = useTabFocused(1);
   const [focused, setFocused] = useState(true);
+  const effectiveFocused = tabFocused !== null ? tabFocused : focused;
   const [appActive, setAppActive] = useState(true);
   const [reelsMuted, setReelsMuted] = useState(false);
   const [autoScroll, setAutoScroll] = useState(false);
@@ -535,7 +538,7 @@ export default function ReelsScreen() {
             item={item}
             active={item.id === activeId}
             isNext={item.id === nextReelId}
-            focused={focused}
+            focused={effectiveFocused}
             appActive={appActive}
             autoplayAllowed={policy.autoplayAllowed}
             preferLite={policy.preferLiteQuality}
