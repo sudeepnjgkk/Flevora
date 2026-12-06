@@ -1,56 +1,262 @@
-import React, { useState } from 'react';
-import { Modal, StyleSheet, TouchableOpacity, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import React from 'react';
+import { View, TouchableOpacity, Image, Text, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { BRAND, useTheme } from './theme';
-import UploadScreen from '../app/upload';
+import Svg, { Path, Rect, Circle } from 'react-native-svg';
+import { Ionicons } from '@expo/vector-icons';
+import { useTheme } from './theme';
 
-const TABS: Record<string, { icon: any; activeIcon: any }> = {
-  index: { icon: 'home-outline', activeIcon: 'home' },
-  explore: { icon: 'search-outline', activeIcon: 'search' },
-  upload: { icon: 'add-circle-outline', activeIcon: 'add-circle' },
-  reels: { icon: 'play-circle-outline', activeIcon: 'play-circle' },
-  profile: { icon: 'person-circle-outline', activeIcon: 'person-circle' },
-};
+interface CustomTabBarProps {
+  activeIndex: number;
+  onSelectTab: (index: number) => void;
+  onLongPressProfile: () => void;
+  avatar: string;
+  unreadCount?: number;
+}
 
-export function CustomTabBar({ state, navigation }: any) {
-  const { c } = useTheme();
-  const insets = useSafeAreaInsets();
-  const [uploadOpen, setUploadOpen] = useState(false);
-
+function HomeIcon({ focused, color }: { focused: boolean; color: string }) {
   return (
-    <>
-      <View style={[s.bar, { paddingBottom: Math.max(insets.bottom, 6), backgroundColor: c.tabBg, borderTopColor: c.border }]}>
-        {state.routes.map((route: any, index: number) => {
-          const cfg = TABS[route.name];
-          if (!cfg) return null;
-          const focused = state.index === index;
-          const isCreate = route.name === 'upload';
-
-          return (
-            <TouchableOpacity
-              key={route.key}
-              activeOpacity={0.7}
-              style={s.btn}
-              onPress={() => (isCreate ? setUploadOpen(true) : navigation.navigate(route.name))}
-            >
-              <Ionicons
-                name={focused ? cfg.activeIcon : cfg.icon}
-                size={isCreate ? 29 : 26}
-                color={focused ? BRAND : c.text}
-              />
-            </TouchableOpacity>
-          );
-        })}
-      </View>
-      <Modal visible={uploadOpen} animationType="slide" onRequestClose={() => setUploadOpen(false)}>
-        <UploadScreen initialMode="POST" onClose={() => setUploadOpen(false)} />
-      </Modal>
-    </>
+    <Svg width={24} height={24} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M3 10.6C3 9.7 3.42 8.85 4.14 8.31L10.35 3.65C11.33 2.91 12.67 2.91 13.65 3.65L19.86 8.31C20.58 8.85 21 9.7 21 10.6V18.2C21 19.75 19.75 21 18.2 21H15.2C14.65 21 14.2 20.55 14.2 20V15.5C14.2 14.28 13.22 13.3 12 13.3C10.78 13.3 9.8 14.28 9.8 15.5V20C9.8 20.55 9.35 21 8.8 21H5.8C4.25 21 3 19.75 3 18.2V10.6Z"
+        fill={focused ? color : 'none'}
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
   );
 }
 
-const s = StyleSheet.create({
-  bar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-around', minHeight: 54, borderTopWidth: 0.5 },
-  btn: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: 8 },
+function ReelsIcon({ focused, color, cutout }: { focused: boolean; color: string; cutout: string }) {
+  return (
+    <Svg width={23} height={23} viewBox="0 0 24 24" fill="none">
+      <Rect
+        x={3}
+        y={3}
+        width={18}
+        height={18}
+        rx={5.5}
+        fill={focused ? color : 'none'}
+        stroke={color}
+        strokeWidth={2}
+      />
+      <Path
+        d="M10.2 8.95C10.2 8.38 10.82 8.03 11.3 8.33L15.75 11.08C16.21 11.36 16.21 12.04 15.75 12.32L11.3 15.07C10.82 15.37 10.2 15.02 10.2 14.45V8.95Z"
+        fill={focused ? cutout : color}
+      />
+    </Svg>
+  );
+}
+
+function DmIcon({ focused, color, cutout }: { focused: boolean; color: string; cutout: string }) {
+  return (
+    <Svg width={23} height={23} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M20.4 3.6L3.7 9.85C3 10.11 3.03 11.1 3.74 11.32L10.35 13.38L12.41 19.99C12.63 20.7 13.62 20.73 13.88 20.03L20.4 3.6Z"
+        fill={focused ? color : 'none'}
+        stroke={color}
+        strokeWidth={2}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M10.35 13.38L20.1 3.9"
+        stroke={focused ? cutout : color}
+        strokeWidth={1.9}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
+function SearchIcon({ focused, color }: { focused: boolean; color: string }) {
+  return (
+    <Svg width={23} height={23} viewBox="0 0 24 24" fill="none">
+      <Circle
+        cx={11}
+        cy={11}
+        r={7.1}
+        stroke={color}
+        strokeWidth={focused ? 2.6 : 2}
+      />
+      <Path
+        d="M16.35 16.35L20.5 20.5"
+        stroke={color}
+        strokeWidth={focused ? 2.6 : 2}
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}
+
+export function CustomTabBar({
+  activeIndex,
+  onSelectTab,
+  onLongPressProfile,
+  avatar,
+  unreadCount = 0,
+}: CustomTabBarProps) {
+  const insets = useSafeAreaInsets();
+  const { isDark } = useTheme();
+
+  const pillBg = isDark ? 'rgba(28, 28, 30, 0.96)' : 'rgba(255, 255, 255, 0.97)';
+  const pillBorder = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 0, 0, 0.08)';
+  const activeColor = isDark ? '#FFFFFF' : '#111111';
+  const inactiveColor = isDark ? '#D4D4D8' : '#262626';
+  const cutoutColor = isDark ? '#1C1C1E' : '#FFFFFF';
+
+  return (
+    <View
+      pointerEvents="box-none"
+      style={[styles.wrapper, { bottom: Math.max(insets.bottom, 8) + 6 }]}
+    >
+      <View
+        style={[
+          styles.pill,
+          {
+            backgroundColor: pillBg,
+            borderColor: pillBorder,
+          },
+        ]}
+      >
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => onSelectTab(0)}
+          style={styles.tabBtn}
+        >
+          <HomeIcon focused={activeIndex === 0} color={activeIndex === 0 ? activeColor : inactiveColor} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => onSelectTab(1)}
+          style={styles.tabBtn}
+        >
+          <ReelsIcon
+            focused={activeIndex === 1}
+            color={activeIndex === 1 ? activeColor : inactiveColor}
+            cutout={cutoutColor}
+          />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => onSelectTab(2)}
+          style={styles.tabBtn}
+        >
+          <View style={styles.iconWrap}>
+            <DmIcon
+              focused={activeIndex === 2}
+              color={activeIndex === 2 ? activeColor : inactiveColor}
+              cutout={cutoutColor}
+            />
+            {unreadCount > 0 && (
+              <View style={styles.badge}>
+                <Text style={styles.badgeText}>{unreadCount > 9 ? '9+' : unreadCount}</Text>
+              </View>
+            )}
+          </View>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => onSelectTab(3)}
+          style={styles.tabBtn}
+        >
+          <SearchIcon focused={activeIndex === 3} color={activeIndex === 3 ? activeColor : inactiveColor} />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          activeOpacity={0.75}
+          onPress={() => onSelectTab(4)}
+          onLongPress={onLongPressProfile}
+          delayLongPress={280}
+          style={styles.tabBtn}
+        >
+          <View
+            style={[
+              styles.avatarRing,
+              activeIndex === 4 && { borderColor: activeColor, borderWidth: 2 },
+            ]}
+          >
+            {avatar ? (
+              <Image source={{ uri: avatar }} style={styles.avatar} />
+            ) : (
+              <Ionicons
+                name={activeIndex === 4 ? 'person-circle' : 'person-circle-outline'}
+                size={25}
+                color={activeIndex === 4 ? activeColor : inactiveColor}
+              />
+            )}
+          </View>
+        </TouchableOpacity>
+      </View>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  wrapper: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    zIndex: 50,
+  },
+  pill: {
+    height: 54,
+    borderRadius: 27,
+    borderWidth: 0.75,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-around',
+    paddingHorizontal: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.14,
+    shadowRadius: 14,
+    elevation: 10,
+  },
+  tabBtn: {
+    flex: 1,
+    height: '100%',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  iconWrap: {
+    position: 'relative',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  badge: {
+    position: 'absolute',
+    bottom: -3,
+    right: -6,
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: '#FF3040',
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 4,
+  },
+  badgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  avatarRing: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(128,128,128,0.25)',
+  },
+  avatar: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+  },
 });
