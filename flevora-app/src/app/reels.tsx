@@ -6,6 +6,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { VideoView, useVideoPlayer } from 'expo-video';
+import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   collection, query, where, orderBy, onSnapshot, doc, updateDoc, deleteDoc,
@@ -96,6 +97,10 @@ function ReelItem({
   const durationRef = useRef(duration);
   durationRef.current = duration;
 
+  const origMuted = Boolean(item.muteOriginalAudio || item.mutedSlides?.[0]);
+  const songUrl = item.audioTrack?.streamUrl || '';
+  const songStart = Number(item.audioTrack?.startSec || 0);
+
   const rawMediaUri = item.mediaUrl || (Array.isArray(item.media) ? item.media[0] : '') || '';
   const mediaUri = useMemo(() => getOptimizedVideoUrl(rawMediaUri, preferLite), [rawMediaUri, preferLite]);
   const posterUri = useMemo(() => getVideoPosterUrl(item, lowerQualityPreviews), [item, lowerQualityPreviews]);
@@ -108,8 +113,14 @@ function ReelItem({
     p.loop = !autoScroll;
     p.preservesPitch = true;
     p.timeUpdateEventInterval = 0.25;
-    p.muted = active ? muted : true;
+    p.muted = (active && !origMuted) ? muted : true;
   });
+
+  const musicPlayer = useAudioPlayer('');
+
+  useEffect(() => {
+    setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+  }, []);
 
   const edgePanResponder = useMemo(
     () =>
@@ -173,17 +184,18 @@ function ReelItem({
       PanResponder.create({
         onStartShouldSetPanResponder: () => durationRef.current >= 30,
         onMoveShouldSetPanResponder: () => durationRef.current >= 30,
-        onPanResponderGrant: (e) => {
+        onPanResponderGrant: (_, g) => {
           setIsDragging(true);
-          const ratio = Math.min(1, Math.max(0, e.nativeEvent.locationX / (SCREEN_W - 28)));
+          const ratio = Math.min(1, Math.max(0, (g.x0 - 14) / (SCREEN_W - 28)));
           setDragRatio(ratio);
         },
-        onPanResponderMove: (e) => {
-          const ratio = Math.min(1, Math.max(0, e.nativeEvent.locationX / (SCREEN_W - 28)));
+        onPanResponderMove: (_, g) => {
+          const ratio = Math.min(1, Math.max(0, (g.moveX - 14) / (SCREEN_W - 28)));
           setDragRatio(ratio);
         },
-        onPanResponderRelease: (e) => {
-          const ratio = Math.min(1, Math.max(0, e.nativeEvent.locationX / (SCREEN_W - 28)));
+        onPanResponderRelease: (_, g) => {
+          const xPos = g.moveX > 0 ? g.moveX : g.x0;
+          const ratio = Math.min(1, Math.max(0, (xPos - 14) / (SCREEN_W - 28)));
           setProgressRatio(ratio);
           setIsDragging(false);
           if (player && durationRef.current > 0) {
@@ -254,7 +266,7 @@ function ReelItem({
 
   useEffect(() => { if (shouldMountPlayer && player) player.loop = !autoScroll; }, [shouldMountPlayer, autoScroll, player]);
   useEffect(() => { if (shouldMountPlayer && player) player.playbackRate = (hold2x || locked2x) ? 2 : speed; }, [shouldMountPlayer, speed, hold2x, locked2x, player]);
-  useEffect(() => { if (shouldMountPlayer && player) player.muted = active ? muted : true; }, [shouldMountPlayer, active, muted, player]);
+  useEffect(() => { if (shouldMountPlayer && player) player.muted = (active && !origMuted) ? muted : true; }, [shouldMountPlayer, active, origMuted, muted, player]);
   useEffect(() => {
     if (!shouldMountPlayer || !autoScroll || !active || !focused || typeof player?.addListener !== 'function') return;
     const sub = player.addListener('playToEnd', () => onNextReel?.());
@@ -265,7 +277,7 @@ function ReelItem({
     if (!shouldMountPlayer || !player) return;
     if (focused && appActive && active && !paused && (autoplayAllowed || manualStarted)) {
       trackVideoPreloadState(rawMediaUri, 'playing');
-      player.muted = muted;
+      player.muted = origMuted ? true : muted;
       player.play();
     } else {
       if (isNext && autoplayAllowed) trackVideoPreloadState(rawMediaUri, 'preloading');
@@ -273,7 +285,22 @@ function ReelItem({
       player.muted = true;
       player.pause();
     }
-  }, [shouldMountPlayer, focused, appActive, active, isNext, paused, muted, autoplayAllowed, manualStarted, player, rawMediaUri]);
+  }, [shouldMountPlayer, focused, appActive, active, isNext, paused, origMuted, muted, autoplayAllowed, manualStarted, player, rawMediaUri]);
+
+  useEffect(() => {
+    const shouldPlaySong = Boolean(songUrl && focused && appActive && active && !paused && !muted && (autoplayAllowed || manualStarted));
+    if (!shouldPlaySong) {
+      try { musicPlayer.pause(); } catch {}
+      return;
+    }
+    try {
+      musicPlayer.replace({ uri: songUrl });
+      musicPlayer.loop = !autoScroll;
+      if (songStart > 0) { try { musicPlayer.seekTo(songStart); } catch {} }
+      musicPlayer.play();
+    } catch {}
+    return () => { try { musicPlayer.pause(); } catch {} };
+  }, [songUrl, songStart, focused, appActive, active, paused, muted, autoplayAllowed, manualStarted, autoScroll]);
 
   const isOwner = !!uid && item.uid === uid;
   const following = Array.isArray(me?.following) && me.following.includes(item.uid);
@@ -358,7 +385,7 @@ function ReelItem({
   const shownRatio = isDragging ? dragRatio : progressRatio;
   const showTimeline = duration >= 30;
   const is2xActive = hold2x || locked2x;
-          return (
+    return (
     <View style={[s.reel, { height: reelHeight }]}>
       {!!posterUri && <Image source={{ uri: posterUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
       {shouldMountPlayer && (
@@ -432,7 +459,7 @@ function ReelItem({
             <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={18} color="#fff" />
           </TouchableOpacity>
 
-          <View style={[s.bottomInfo, { paddingBottom: showTimeline ? 26 : 12 }]} pointerEvents="box-none">
+          <View style={[s.bottomInfo, { paddingBottom: showTimeline ? 34 : 12 }]} pointerEvents="box-none">
             {reposted && (
               <TouchableOpacity onPress={() => setThoughtOpen(true)} style={s.thoughtTrigger}>
                 <View style={s.thoughtPill}><Text style={{ color: '#111', fontSize: 12, fontWeight: '700' }} numberOfLines={1}>{myThought || 'Tag a friend...'}</Text></View>
@@ -457,7 +484,7 @@ function ReelItem({
             </TouchableOpacity>
           </View>
 
-          <View style={[s.rightCol, { bottom: showTimeline ? 28 : 14 }]}>
+          <View style={[s.rightCol, { bottom: showTimeline ? 36 : 14 }]}>
             <View style={s.actBtn}>
               <AnimatedLikeButton liked={liked} onPress={() => triggerLike(false)} size={30} inactiveColor="#fff" />
               <TouchableOpacity onPress={onLikes} hitSlop={8}>
@@ -764,7 +791,7 @@ const s = StyleSheet.create({
   capTxt: { color: '#fff', fontSize: 14, marginTop: 6 },
   audioPill: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, backgroundColor: 'rgba(0,0,0,0.45)', alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, maxWidth: '85%' },
   addCommentBar: { marginTop: 10, backgroundColor: 'rgba(255,255,255,0.16)', borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10 },
-  scrubWrap: { position: 'absolute', left: 14, right: 14, bottom: 2, height: 22, justifyContent: 'center', zIndex: 42 },
+  scrubWrap: { position: 'absolute', left: 14, right: 14, bottom: 0, height: 30, justifyContent: 'center', zIndex: 65, elevation: 65 },
   dragTimePill: { position: 'absolute', top: -28, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.75)', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10 },
   dragTimeTxt: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
   progTrack: { height: 2.5, backgroundColor: 'rgba(255,255,255,0.28)', width: '100%', borderRadius: 2 },
