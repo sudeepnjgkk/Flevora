@@ -280,6 +280,8 @@ export async function publishPostToFirestore({
     aspectRatio,
     filters: slides.map((s) => s.filter),
     altTexts: slides.map((s) => s.altText || ''),
+    muteOriginalAudio: Boolean(slides[0]?.muted),
+    mutedSlides: slides.map((s) => Boolean(s.muted)),
     caption: caption.trim(),
     hashtags,
     mentions: mentionedUids,
