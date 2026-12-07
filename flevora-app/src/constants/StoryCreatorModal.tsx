@@ -215,7 +215,7 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
 
   useEffect(() => {
     const streamUrl = musicSticker?.data?.streamUrl || '';
-    if (!visible || mode === 'pick' || !streamUrl || videoMuted || stickerOpen) {
+    if (!visible || mode === 'pick' || !streamUrl || stickerOpen) {
       try { musicPlayer.pause(); } catch {}
       return;
     }
@@ -228,7 +228,7 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
     return () => {
       try { musicPlayer.pause(); } catch {}
     };
-  }, [visible, mode, musicSticker?.data?.streamUrl, musicSticker?.data?.startSec, videoMuted, stickerOpen]);
+  }, [visible, mode, musicSticker?.data?.streamUrl, musicSticker?.data?.startSec, stickerOpen]);
     useEffect(() => {
     if (!visible) return;
     detectStoriesCapabilities().then(setCaps);
@@ -274,7 +274,7 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
     try { musicPlayer.pause(); } catch {}
     try { previewPlayer.pause(); } catch {}
     setMode('pick'); setItems([]); setTextItems([]); setStickers([]); setStrokes([]);
-    setSelectedStickerId(null);
+    setSelectedStickerId(null); setVideoMuted(false);
     setTextStoryVal(''); setDraftTxt(''); setAskTxt(false); setDrawMode(false); setUploadError(''); setPct(0);
     setStickerTab(null);
   };
@@ -354,6 +354,7 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
           textStory: mode === 'text' ? textStoryVal.trim() : '',
           textOverlay: textItems[0]?.text || '',
           textItems, stickers, filter: FILTERS[fxIdx].name,
+          muteOriginalAudio: videoMuted,
           musicTrack: attachedMusic,
           audience, closeFriendsOnly: cfOnly, allowedUids,
           mentions: mentionIds, viewers: [], viewerNames: [], likes: [], comments: [], reactions: [],
@@ -619,8 +620,8 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
             ) : (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 12, marginBottom: 10 }}>
                 <TouchableOpacity onPress={() => setFitMode((f) => (f === 'cover' ? 'contain' : 'cover'))} style={s.fChip}><Text style={{ color: '#fff', fontSize: 12 }}>Fit: {fitMode}</Text></TouchableOpacity>
-                {(curItem?.type === 'video' || !!musicSticker) && (
-                  <TouchableOpacity onPress={() => setVideoMuted((m) => !m)} style={s.fChip}><Text style={{ color: '#fff', fontSize: 12 }}>{videoMuted ? 'Muted' : 'Sound On'}</Text></TouchableOpacity>
+                {curItem?.type === 'video' && (
+                  <TouchableOpacity onPress={() => setVideoMuted((m) => !m)} style={[s.fChip, videoMuted && { borderColor: BRAND }]}><Text style={{ color: '#fff', fontSize: 12 }}>{videoMuted ? 'Video Muted' : 'Video Sound'}</Text></TouchableOpacity>
                 )}
                 {items.map((it, i) => (
                   <TouchableOpacity key={i} onPress={() => setActiveMediaIdx(i)} onLongPress={() => { if (items.length > 1) setItems((p) => p.filter((_, idx) => idx !== i)); }} style={[s.fChip, activeMediaIdx === i && { borderColor: BRAND }]}>
