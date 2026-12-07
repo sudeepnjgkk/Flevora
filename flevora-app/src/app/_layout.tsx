@@ -68,7 +68,7 @@ function AppContent() {
   const isSubRoute = routeIdx === -1;
 
   useEffect(() => {
-    if (routeIdx !== -1 && routeIdx !== activeTab) {
+    if (routeIdx > 0 && routeIdx !== activeTab) {
       setActiveTab(routeIdx);
       pagerRef.current?.setPage(routeIdx);
     }
@@ -79,7 +79,6 @@ function AppContent() {
       if (!isSubRoute && activeTab !== 0) {
         setActiveTab(0);
         pagerRef.current?.setPage(0);
-        router.replace('/');
         return true;
       }
       return false;
@@ -90,9 +89,6 @@ function AppContent() {
   const handleSelectTab = (idx: number) => {
     setActiveTab(idx);
     pagerRef.current?.setPage(idx);
-    if (pathname !== SWIPE_TABS[idx]) {
-      router.replace(SWIPE_TABS[idx] as any);
-    }
   };
 
   const [request, response, promptAsync] = Google.useIdTokenAuthRequest({
@@ -263,11 +259,7 @@ function AppContent() {
           offscreenPageLimit={2}
           overdrag={true}
           onPageSelected={(e) => {
-            const pos = e.nativeEvent.position;
-            setActiveTab(pos);
-            if (pathname !== SWIPE_TABS[pos]) {
-              router.replace(SWIPE_TABS[pos] as any);
-            }
+            setActiveTab(e.nativeEvent.position);
           }}
         >
           <View key="tab-0" style={styles.page}><HomeScreen /></View>
