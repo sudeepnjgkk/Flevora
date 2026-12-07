@@ -3,6 +3,7 @@ try { registerGlobals(); } catch {}
 
 import React, { useEffect, useRef, useState } from 'react';
 import { Slot, usePathname, useRouter } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import PagerView from 'react-native-pager-view';
 import * as WebBrowser from 'expo-web-browser';
 import * as Google from 'expo-auth-session/providers/google';
@@ -66,6 +67,7 @@ function AppContent() {
 
   const routeIdx = SWIPE_TABS.indexOf(pathname as any);
   const isSubRoute = routeIdx === -1;
+  const isReelsActive = !isSubRoute && activeTab === 1;
 
   useEffect(() => {
     if (routeIdx > 0 && routeIdx !== activeTab) {
@@ -250,7 +252,8 @@ function AppContent() {
 
   return (
     <TabFocusContext.Provider value={isSubRoute ? -1 : activeTab}>
-      <View style={[styles.root, { backgroundColor: c.background }]}>
+      <StatusBar style={isReelsActive ? 'light' : 'auto'} backgroundColor={isReelsActive ? '#000000' : 'transparent'} />
+      <View style={[styles.root, { backgroundColor: isReelsActive ? '#000000' : c.background }]}>
         <PagerView
           key={user.uid}
           ref={pagerRef}
@@ -314,3 +317,4 @@ const styles = StyleSheet.create({
   hidden: { display: 'none' },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
 });
+    
