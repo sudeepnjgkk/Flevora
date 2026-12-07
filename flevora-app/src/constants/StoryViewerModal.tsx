@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal, View, Text, TouchableOpacity, Pressable, Image, TextInput, FlatList,
-  Animated, KeyboardAvoidingView, Platform, StyleSheet, Share, Alert,
+  Animated, KeyboardAvoidingView, StyleSheet, Share, Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { VideoView, useVideoPlayer } from 'expo-video';
@@ -51,12 +51,13 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
   const meData = me || allUsers.find((u) => u.id === uid);
   const owner = allUsers.find((u) => u.id === story?.uid);
   const isOwn = story?.uid === uid;
+  const origMuted = Boolean(story?.muteOriginalAudio);
   const musicData = story?.musicTrack || (Array.isArray(story?.stickers) ? story.stickers.find((st: any) => st.type === 'music')?.data : null);
 
   const player = useVideoPlayer('', (p) => {
     p.loop = false;
     p.timeUpdateEventInterval = 0.1;
-    p.muted = muted;
+    p.muted = muted || origMuted;
   });
 
   const musicPlayer = useAudioPlayer('');
@@ -75,14 +76,14 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
       player.replace(story.mediaUrl);
       player.loop = false;
       player.timeUpdateEventInterval = 0.1;
-      player.muted = muted;
+      player.muted = muted || origMuted;
       if (!paused) player.play();
     } catch {}
   }, [visible, story?.id, story?.mediaUrl, story?.mediaType]);
 
   useEffect(() => {
-    try { player.muted = muted; } catch {}
-  }, [muted, player]);
+    try { player.muted = muted || origMuted; } catch {}
+  }, [muted, origMuted, player]);
 
   const modalBlocked = paused || showMore || showActivity || showComments || showShare || showHL || showMention || showSettings || showNew;
 
@@ -125,7 +126,7 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
     return () => {
       try { musicPlayer.pause(); } catch {}
     };
-  }, [visible, story?.id, musicData?.streamUrl, muted, modalBlocked]);
+  }, [visible, story?.id, musicData?.streamUrl, musicData?.startSec, muted, modalBlocked]);
 
   useEffect(() => {
     if (!visible) return;
@@ -163,7 +164,8 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
     }, 100);
     return () => clearInterval(timer);
   }, [visible, idx, story?.id, story?.mediaType, modalBlocked]);
-    if (!visible || !story) return null;
+
+  if (!visible || !story) return null;
   const liked = (story.likes || []).includes(uid);
   const replyPolicy = owner?.storySettings?.replies || 'Everyone';
   const canReply = replyPolicy === 'Everyone' || (replyPolicy === 'People you follow' && Array.isArray(owner?.following) && owner.following.includes(uid));
