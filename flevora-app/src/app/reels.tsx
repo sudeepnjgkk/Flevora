@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, Pressable, Image, Alert,
-  StyleSheet, Dimensions, ActivityIndicator, AppState, Share,
+  StyleSheet, Dimensions, ActivityIndicator, AppState, Share, PanResponder,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { VideoView, useVideoPlayer } from 'expo-video';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
@@ -35,15 +36,24 @@ import {
   trackVideoPreloadState, videoT,
 } from '../constants/videoPreloadSystem';
 
-const H = Dimensions.get('window').height - 56;
+const INITIAL_H = Dimensions.get('window').height;
+const SCREEN_W = Dimensions.get('window').width;
+
+const formatSec = (sec: number) => {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${r < 10 ? '0' : ''}${r}`;
+};
 
 function ReelItem({
-  item, active, isNext, focused, appActive, autoplayAllowed, preferLite, lowerQualityPreviews,
+  item, reelHeight, active, isNext, focused, appActive, autoplayAllowed, preferLite, lowerQualityPreviews,
   muted, onToggleMute, tapToPlayLabel, videoFailedLabel, retryLabel, me, owner, autoScroll, onToggleAutoScroll, onNextReel,
   onComment, onShare, onLikes, onRepostToast, onSaveSheet, onOpenMoreModal, onInterested,
   onHideCreator, onArchiveReel, onDeleteReel,
 }: any) {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
   const uid = auth.currentUser?.uid || '';
   const [paused, setPaused] = useState(false);
   const [manualStarted, setManualStarted] = useState(false);
@@ -51,6 +61,9 @@ function ReelItem({
   const [buffering, setBuffering] = useState(false);
   const [videoErr, setVideoErr] = useState(false);
   const [progressRatio, setProgressRatio] = useState(0);
+  const [duration, setDuration] = useState<number>(Number(item.duration) || 0);
+  const [isDragging, setIsDragging] = useState(false);
+  const [dragRatio, setDragRatio] = useState(0);
 
   const [liked, setLiked] = useState(Array.isArray(item.likes) && item.likes.includes(uid));
   const [likeCount, setLikeCount] = useState(Array.isArray(item.likes) ? item.likes.length : 0);
@@ -73,6 +86,8 @@ function ReelItem({
   const holdingRef = useRef(false);
   const viewedRef = useRef(false);
   const likeBusyRef = useRef(false);
+  const durationRef = useRef(duration);
+  durationRef.current = duration;
 
   const rawMediaUri = item.mediaUrl || (Array.isArray(item.media) ? item.media[0] : '') || '';
   const mediaUri = useMemo(() => getOptimizedVideoUrl(rawMediaUri, preferLite), [rawMediaUri, preferLite]);
@@ -85,9 +100,36 @@ function ReelItem({
   const player = useVideoPlayer(shouldMountPlayer ? mediaUri : '', (p) => {
     p.loop = !autoScroll;
     p.preservesPitch = true;
-    p.timeUpdateEventInterval = 0.5;
+    p.timeUpdateEventInterval = 0.25;
     p.muted = active ? muted : true;
   });
+
+  const seekResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onStartShouldSetPanResponder: () => durationRef.current >= 30,
+        onMoveShouldSetPanResponder: () => durationRef.current >= 30,
+        onPanResponderGrant: (e) => {
+          setIsDragging(true);
+          const ratio = Math.min(1, Math.max(0, e.nativeEvent.locationX / (SCREEN_W - 28)));
+          setDragRatio(ratio);
+        },
+        onPanResponderMove: (e) => {
+          const ratio = Math.min(1, Math.max(0, e.nativeEvent.locationX / (SCREEN_W - 28)));
+          setDragRatio(ratio);
+        },
+        onPanResponderRelease: (e) => {
+          const ratio = Math.min(1, Math.max(0, e.nativeEvent.locationX / (SCREEN_W - 28)));
+          setProgressRatio(ratio);
+          setIsDragging(false);
+          if (player && durationRef.current > 0) {
+            try { player.currentTime = ratio * durationRef.current; } catch {}
+          }
+        },
+        onPanResponderTerminate: () => setIsDragging(false),
+      }),
+    [player]
+  );
 
   useEffect(() => {
     if (!active) setManualStarted(false);
@@ -111,23 +153,26 @@ function ReelItem({
     const s1 = player.addListener('statusChange', ({ status }) => {
       setBuffering(status === 'loading');
       setVideoErr(status === 'error');
-      if (status === 'readyToPlay') trackVideoPreloadState(rawMediaUri, active ? 'playing' : 'ready');
-      else if (status === 'error') {
+      if (status === 'readyToPlay') {
+        if (player.duration && player.duration > 0) setDuration(player.duration);
+        trackVideoPreloadState(rawMediaUri, active ? 'playing' : 'ready');
+      } else if (status === 'error') {
         trackVideoPreloadState(rawMediaUri, 'failed');
         setHold2x(false);
         setSpeed(baseSpeed);
       }
     });
     const s2 = player.addListener('timeUpdate', ({ currentTime }) => {
-      const dur = player.duration || item.duration || 1;
-      setProgressRatio(Math.min(1, Math.max(0, currentTime / dur)));
+      const dur = (player.duration && player.duration > 0 ? player.duration : Number(item.duration)) || 1;
+      if (dur > 1 && dur !== durationRef.current) setDuration(dur);
+      if (!isDragging) setProgressRatio(Math.min(1, Math.max(0, currentTime / dur)));
       if (!viewedRef.current && currentTime >= 2 && active && focused && appActive && typeof recordDeduplicatedReelView === 'function') {
         viewedRef.current = true;
         recordDeduplicatedReelView(item.id, uid, item.uid);
       }
     });
     return () => { s1?.remove?.(); s2?.remove?.(); };
-  }, [player, shouldMountPlayer, active, focused, appActive, item.id, item.uid, item.duration, uid, baseSpeed, rawMediaUri]);
+  }, [player, shouldMountPlayer, active, focused, appActive, item.id, item.uid, item.duration, uid, baseSpeed, rawMediaUri, isDragging]);
 
   useEffect(() => {
     if (!active || !focused || !appActive || paused) {
@@ -259,8 +304,12 @@ function ReelItem({
       </Text>
     );
   };
-    return (
-    <View style={s.reel}>
+
+  const bottomPad = Math.max(insets.bottom, 8);
+  const shownRatio = isDragging ? dragRatio : progressRatio;
+  const showTimeline = duration >= 30;
+  return (
+    <View style={[s.reel, { height: reelHeight }]}>
       {!!posterUri && <Image source={{ uri: posterUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
       {shouldMountPlayer && (
         <VideoView player={player} style={StyleSheet.absoluteFill} surfaceType="textureView" nativeControls={false} contentFit="cover" />
@@ -305,18 +354,18 @@ function ReelItem({
         <View style={s.ccBox}><Text style={{ color: '#fff', fontSize: 13 }}>{item.captionsList?.[0]?.text || item.caption}</Text></View>
       )}
 
-      <TouchableOpacity onPress={() => setScreenLocked((l) => !l)} style={[s.lockBtn, screenLocked && { backgroundColor: BRAND }]}>
+      <TouchableOpacity onPress={() => setScreenLocked((l) => !l)} style={[s.lockBtn, { top: insets.top + 8 }, screenLocked && { backgroundColor: BRAND }]}>
         <Ionicons name={screenLocked ? 'lock-closed' : 'lock-open-outline'} size={17} color={screenLocked ? '#111' : '#fff'} />
         {screenLocked && <Text style={{ color: '#111', fontWeight: '800', fontSize: 11 }}>Unlock</Text>}
       </TouchableOpacity>
 
       {!fullscreen && !screenLocked && (
         <>
-          <TouchableOpacity onPress={onToggleMute} style={s.muteBtn}>
+          <TouchableOpacity onPress={onToggleMute} style={[s.muteBtn, { top: insets.top + 8 }]}>
             <Ionicons name={muted ? 'volume-mute' : 'volume-high'} size={18} color="#fff" />
           </TouchableOpacity>
 
-          <View style={s.bottomInfo} pointerEvents="box-none">
+          <View style={[s.bottomInfo, { paddingBottom: bottomPad + (showTimeline ? 86 : 74) }]} pointerEvents="box-none">
             {reposted && (
               <TouchableOpacity onPress={() => setThoughtOpen(true)} style={s.thoughtTrigger}>
                 <View style={s.thoughtPill}><Text style={{ color: '#111', fontSize: 12, fontWeight: '700' }} numberOfLines={1}>{myThought || 'Tag a friend...'}</Text></View>
@@ -341,7 +390,7 @@ function ReelItem({
             </TouchableOpacity>
           </View>
 
-          <View style={s.rightCol}>
+          <View style={[s.rightCol, { bottom: bottomPad + (showTimeline ? 92 : 80) }]}>
             <View style={s.actBtn}>
               <AnimatedLikeButton liked={liked} onPress={() => triggerLike(false)} size={30} inactiveColor="#fff" />
               <TouchableOpacity onPress={onLikes} hitSlop={8}>
@@ -355,9 +404,19 @@ function ReelItem({
             <TouchableOpacity onPress={() => setOptOpen(true)} style={s.actBtn} hitSlop={10}><Ionicons name="ellipsis-vertical" size={23} color="#fff" /></TouchableOpacity>
           </View>
 
-          <View style={s.progTrack}>
-            <View style={[s.progFill, { width: `${Math.round(progressRatio * 100)}%` }]} />
-          </View>
+          {showTimeline && (
+            <View style={[s.scrubWrap, { bottom: bottomPad + 62 }]} {...seekResponder.panHandlers}>
+              {isDragging && (
+                <View style={s.dragTimePill}>
+                  <Text style={s.dragTimeTxt}>{formatSec(shownRatio * duration)} / {formatSec(duration)}</Text>
+                </View>
+              )}
+              <View style={[s.progTrack, isDragging && { height: 5, backgroundColor: 'rgba(255,255,255,0.4)' }]}>
+                <View style={[s.progFill, { width: `${Math.round(shownRatio * 100)}%` }, isDragging && { height: 5, backgroundColor: '#FFFFFF' }]} />
+                {isDragging && <View style={[s.scrubThumb, { left: `${Math.round(shownRatio * 100)}%` }]} />}
+              </View>
+            </View>
+          )}
         </>
       )}
 
@@ -401,6 +460,7 @@ function ReelItem({
 
 export default function ReelsScreen() {
   const { startId } = useLocalSearchParams<{ startId?: string }>();
+  const insets = useSafeAreaInsets();
   const { lang } = useLang();
   const VL = videoT(lang);
   const uid = auth.currentUser?.uid || '';
@@ -416,6 +476,7 @@ export default function ReelsScreen() {
   const [me, setMe] = useState<any>(null);
   const [usersMap, setUsersMap] = useState<Record<string, any>>({});
   const [activeId, setActiveId] = useState('');
+  const [containerH, setContainerH] = useState(INITIAL_H);
   const [commentPost, setCommentPost] = useState<any>(null);
   const [shareReel, setShareReel] = useState<any>(null);
   const [likesPost, setLikesPost] = useState<any>(null);
@@ -511,8 +572,14 @@ export default function ReelsScreen() {
   };
 
   return (
-    <View style={{ flex: 1, backgroundColor: '#000' }}>
-      <View style={s.topTabs}>
+    <View
+      style={{ flex: 1, backgroundColor: '#000' }}
+      onLayout={(e) => {
+        const h = Math.round(e.nativeEvent.layout.height);
+        if (h > 0 && h !== containerH) setContainerH(h);
+      }}
+    >
+      <View style={[s.topTabs, { top: insets.top + 8 }]}>
         {(['forYou', 'following'] as const).map((t) => (
           <TouchableOpacity key={t} onPress={() => setFeedTab(t)} style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
             <Text style={{ color: feedTab === t ? '#fff' : 'rgba(255,255,255,0.6)', fontWeight: '800', fontSize: 15 }}>{t === 'forYou' ? 'For You' : 'Following'}</Text>
@@ -524,11 +591,17 @@ export default function ReelsScreen() {
         ref={listRef}
         data={shownReels}
         pagingEnabled
+        snapToInterval={containerH}
+        snapToAlignment="start"
+        decelerationRate="fast"
+        disableIntervalMomentum={true}
+        overScrollMode="never"
+        bounces={false}
         windowSize={3}
         maxToRenderPerBatch={2}
         initialNumToRender={2}
-        removeClippedSubviews
-        getItemLayout={(_, index) => ({ length: H, offset: H * index, index })}
+        removeClippedSubviews={false}
+        getItemLayout={(_, index) => ({ length: containerH, offset: containerH * index, index })}
         showsVerticalScrollIndicator={false}
         keyExtractor={(i) => i.id}
         onViewableItemsChanged={onView}
@@ -536,6 +609,7 @@ export default function ReelsScreen() {
         renderItem={({ item }) => (
           <ReelItem
             item={item}
+            reelHeight={containerH}
             active={item.id === activeId}
             isNext={item.id === nextReelId}
             focused={effectiveFocused}
@@ -565,10 +639,10 @@ export default function ReelsScreen() {
             onDeleteReel={handleDeleteReel}
           />
         )}
-        ListEmptyComponent={<View style={s.empty}><Ionicons name="videocam-outline" size={48} color="#666" /><Text style={{ color: '#888', marginTop: 10 }}>No reels yet</Text></View>}
+        ListEmptyComponent={<View style={[s.empty, { height: containerH }]}><Ionicons name="videocam-outline" size={48} color="#666" /><Text style={{ color: '#888', marginTop: 10 }}>No reels yet</Text></View>}
       />
       {!!toastReelId && (
-        <View style={s.toast}>
+        <View style={[s.toast, { bottom: Math.max(insets.bottom, 8) + 68 }]}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}><Ionicons name="repeat" size={18} color="#fff" /><Text style={{ color: '#fff', fontWeight: '600' }}>Reposted</Text></View>
           <TouchableOpacity onPress={undoRepost}><Text style={{ color: NEON.pink, fontWeight: '800' }}>Undo</Text></TouchableOpacity>
         </View>
@@ -591,19 +665,19 @@ export default function ReelsScreen() {
 }
 
 const s = StyleSheet.create({
-  topTabs: { position: 'absolute', top: 46, alignSelf: 'center', flexDirection: 'row', gap: 14, zIndex: 40 },
-  reel: { height: H, backgroundColor: '#000', justifyContent: 'flex-end' },
+  topTabs: { position: 'absolute', alignSelf: 'center', flexDirection: 'row', gap: 14, zIndex: 40 },
+  reel: { backgroundColor: '#000', justifyContent: 'flex-end', overflow: 'hidden' },
   edgeZone: { position: 'absolute', top: 96, bottom: 170, width: 68, zIndex: 12 },
   centerIcon: { position: 'absolute', alignSelf: 'center', top: '44%', zIndex: 15 },
   dataSaverPill: { flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: 'rgba(0,0,0,0.72)', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 24 },
-  lockBtn: { position: 'absolute', top: 48, left: 14, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(0,0,0,0.5)', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 18, zIndex: 45 },
-  muteBtn: { position: 'absolute', top: 48, right: 14, backgroundColor: 'rgba(0,0,0,0.45)', padding: 8, borderRadius: 18, zIndex: 40 },
+  lockBtn: { position: 'absolute', left: 14, flexDirection: 'row', alignItems: 'center', gap: 5, backgroundColor: 'rgba(0,0,0,0.5)', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 18, zIndex: 45 },
+  muteBtn: { position: 'absolute', right: 14, backgroundColor: 'rgba(0,0,0,0.45)', padding: 8, borderRadius: 18, zIndex: 40 },
   hintPill: { position: 'absolute', top: 92, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.75)', paddingHorizontal: 14, paddingVertical: 6, borderRadius: 18, zIndex: 45 },
   ccBox: { position: 'absolute', bottom: 180, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.75)', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8, maxWidth: '80%', zIndex: 25 },
-  rightCol: { position: 'absolute', right: 12, bottom: 26, alignItems: 'center', gap: 16, zIndex: 40, elevation: 40 },
+  rightCol: { position: 'absolute', right: 12, alignItems: 'center', gap: 16, zIndex: 40, elevation: 40 },
   actBtn: { alignItems: 'center' },
   actTxt: { color: '#fff', fontSize: 12, fontWeight: '700', marginTop: 2, textShadowColor: 'rgba(0,0,0,0.8)', textShadowRadius: 3 },
-  bottomInfo: { padding: 14, paddingRight: 74, zIndex: 30, elevation: 30 },
+  bottomInfo: { paddingHorizontal: 14, paddingTop: 14, paddingRight: 74, zIndex: 30, elevation: 30 },
   thoughtTrigger: { alignSelf: 'flex-start', alignItems: 'center', marginBottom: 8 },
   thoughtPill: { backgroundColor: '#fff', paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, marginBottom: 4, maxWidth: 180 },
   thoughtMiniAv: { width: 34, height: 34, borderRadius: 17, borderWidth: 1.5, borderColor: '#fff' },
@@ -613,8 +687,12 @@ const s = StyleSheet.create({
   capTxt: { color: '#fff', fontSize: 14, marginTop: 6 },
   audioPill: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6, backgroundColor: 'rgba(0,0,0,0.45)', alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 4, borderRadius: 12, maxWidth: '85%' },
   addCommentBar: { marginTop: 10, backgroundColor: 'rgba(255,255,255,0.16)', borderRadius: 20, paddingHorizontal: 14, paddingVertical: 10 },
-  progTrack: { height: 2.5, backgroundColor: 'rgba(255,255,255,0.25)', width: '100%', zIndex: 35 },
-  progFill: { height: 2.5, backgroundColor: BRAND },
-  toast: { position: 'absolute', left: 12, right: 12, bottom: 12, backgroundColor: '#262626', borderRadius: 10, paddingHorizontal: 16, paddingVertical: 13, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', zIndex: 50, elevation: 50 },
-  empty: { height: H, justifyContent: 'center', alignItems: 'center' },
+  scrubWrap: { position: 'absolute', left: 14, right: 14, height: 24, justifyContent: 'center', zIndex: 42 },
+  dragTimePill: { position: 'absolute', top: -28, alignSelf: 'center', backgroundColor: 'rgba(0,0,0,0.75)', paddingHorizontal: 10, paddingVertical: 3, borderRadius: 10 },
+  dragTimeTxt: { color: '#FFFFFF', fontSize: 12, fontWeight: '700' },
+  progTrack: { height: 2.5, backgroundColor: 'rgba(255,255,255,0.28)', width: '100%', borderRadius: 2 },
+  progFill: { height: 2.5, backgroundColor: 'rgba(255,255,255,0.85)', borderRadius: 2 },
+  scrubThumb: { position: 'absolute', top: -4, width: 13, height: 13, borderRadius: 6.5, backgroundColor: '#FFFFFF', marginLeft: -6.5 },
+  toast: { position: 'absolute', left: 12, right: 12, backgroundColor: '#262626', borderRadius: 10, paddingHorizontal: 16, paddingVertical: 13, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', zIndex: 50, elevation: 50 },
+  empty: { justifyContent: 'center', alignItems: 'center' },
 });
