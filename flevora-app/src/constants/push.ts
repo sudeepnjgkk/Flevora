@@ -174,12 +174,12 @@ export async function unregisterDevicePushToken(uid: string): Promise<void> {
 export function resolvePushDestination(data: Record<string, any> | undefined): string | null {
   if (!data) return null;
   if (typeof data.route === 'string' && data.route.startsWith('/')) return data.route;
-  if (data.type === 'scheduled_published') return '/profile';
-  if (data.type === 'scheduled_failed') return '/notification';
   if (data.liveId) return `/live/${data.liveId}`;
   if (data.type === 'dm' || data.type === 'group_dm' || data.type === 'call' || data.chatId) return '/messages';
+  if (data.type === 'follow_request' || data.type === 'collab_invite' || data.type === 'scheduled_failed') return '/notification';
+  if (data.type === 'scheduled_published') return '/profile';
   if (data.reelId || data.mediaType === 'video') return `/reels?startId=${data.reelId || data.postId}`;
-  if (data.type === 'follow_request' || data.type === 'collab_invite') return '/notification';
+  if (data.storyId || data.channelId) return '/notification';
   if (data.fromUid) return `/user/${data.fromUid}`;
   return '/notification';
 }
