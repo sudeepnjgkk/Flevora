@@ -3,6 +3,7 @@ import {
   addDoc, collection, doc, getDoc, serverTimestamp, updateDoc,
 } from 'firebase/firestore';
 import { db } from '../config';
+import { sendNotification } from './notify';
 
 export const CLOUD_NAME = 'faqfo0lu';
 export const UPLOAD_PRESET = 'flevora_upload';
@@ -158,6 +159,7 @@ export async function deleteReelDraft(uid: string, draftId: string): Promise<voi
   const list = await loadReelDrafts(uid);
   await AsyncStorage.setItem(draftKey(uid), JSON.stringify(list.filter((d) => d.id !== draftId)));
 }
+
 export function uploadFileWithProgress(
   uri: string,
   resourceType: 'video' | 'image' | 'raw',
@@ -260,17 +262,18 @@ export async function publishReelToFirestore(params: {
   for (const mName of mentionNames.slice(0, 10)) {
     const target = allUsers.find((u) => (u.username || '').toLowerCase() === mName && u.id !== uid);
     if (target) {
-      addDoc(collection(db, 'notifications'), {
+      sendNotification({
         toUid: target.id,
         fromUid: uid,
         fromUsername: uname,
+        fromAvatar: userData?.photoUrl || userData?.avatar || '',
         type: 'mention',
         postId: docRef.id,
         reelId: docRef.id,
+        mediaType: 'video',
         mediaUrl: coverUrl || videoUrl,
         message: 'mentioned you in a Reel.',
-        read: false,
-        createdAt: serverTimestamp(),
+        targetUser: target,
       }).catch(() => {});
     }
   }
@@ -322,4 +325,4 @@ export async function recordDeduplicatedReelView(reelId: string, myUid: string, 
   } catch {
     sessionViewedReels.delete(reelId);
   }
-}
+    }
