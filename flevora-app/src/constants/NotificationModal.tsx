@@ -1,115 +1,268 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, Modal, FlatList, TouchableOpacity, Image, ActivityIndicator, Alert, StyleSheet } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  View, Text, Modal, FlatList, ScrollView, TouchableOpacity, Image,
+  ActivityIndicator, Alert, StyleSheet,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
-import { collection, query, where, orderBy, limit, onSnapshot, updateDoc, doc, arrayUnion, arrayRemove } from 'firebase/firestore';
+import {
+  doc, getDoc, onSnapshot, updateDoc, arrayUnion, arrayRemove,
+  QueryDocumentSnapshot, DocumentData,
+} from 'firebase/firestore';
 import { auth, db } from '../config';
 import { useTheme, BRAND, BRAND_TEXT } from './theme';
+import { useLang } from './i18n';
 import { StoryViewerModal } from './StoryViewerModal';
+import { NotificationSettingsModal } from './NotificationSettingsModal';
+import { ScheduledContentModal } from './ScheduledContentModal';
+import { respondCollabInvite } from './postCreationSystem';
+import { fetchUsersByIds } from './profileHelpers';
+import {
+  AppNotification,
+  deleteNotification,
+  fetchOlderNotifications,
+  groupNotifications,
+  markAllNotificationsRead,
+  markNotificationRead,
+  sendNotification,
+  subscribeToRecentNotifications,
+} from './notify';
 
-const relTime = (ts: any) => {
-  const d = typeof ts?.toDate === 'function' ? ts.toDate() : null;
-  if (!d) return 'now';
-  const m = Math.floor((Date.now() - d.getTime()) / 60000);
+type FilterKey = 'all' | 'following' | 'mentions' | 'comments' | 'likes' | 'requests';
+
+const FILTER_LABELS: Record<'English' | 'Hindi' | 'Hinglish', Record<FilterKey, string>> = {
+  English: { all: 'All', following: 'Following', mentions: 'Mentions & Tags', comments: 'Comments', likes: 'Likes', requests: 'Requests' },
+  Hindi: { all: 'सभी', following: 'फ़ॉलोइंग', mentions: 'मेंशन और टैग', comments: 'कमेंट्स', likes: 'लाइक्स', requests: 'रिक्वेस्ट्स' },
+  Hinglish: { all: 'All', following: 'Following', mentions: 'Mentions & Tags', comments: 'Comments', likes: 'Likes', requests: 'Requests' },
+};
+
+const UI_STR = {
+  English: { title: 'Activity', caughtUp: "You're all caught up!", emptySub: 'Likes, comments, follows and requests will appear here.', loadOlder: 'Load older activity', confirm: 'Confirm', del: 'Delete', accept: 'Accept', decline: 'Declined', followBack: 'Follow Back', following: 'Following', removeTitle: 'Remove Notification', removeMsg: 'Delete this notification from your history?' },
+  Hindi: { title: 'एक्टिविटी', caughtUp: 'सब कुछ देख लिया!', emptySub: 'लाइक्स, कमेंट्स, फ़ॉलो और रिक्वेस्ट्स यहाँ दिखेंगे।', loadOlder: 'पुरानी एक्टिविटी लोड करें', confirm: 'कन्फ़र्म', del: 'हटाएं', accept: 'स्वीकार करें', decline: 'अस्वीकार', followBack: 'फ़ॉलो बैक', following: 'फ़ॉलोइंग', removeTitle: 'नोटिफिकेशन हटाएं', removeMsg: 'क्या इस नोटिफिकेशन को हिस्ट्री से हटाना है?' },
+  Hinglish: { title: 'Activity', caughtUp: 'Sab dekh liya!', emptySub: 'Likes, comments, follows aur requests yahan dikhenge.', loadOlder: 'Purani activity load karo', confirm: 'Confirm', del: 'Delete', accept: 'Accept', decline: 'Decline', followBack: 'Follow Back', following: 'Following', removeTitle: 'Notification Hatayein', removeMsg: 'Kya is notification ko history se delete karna hai?' },
+};
+
+const relTime = (ts: any, msFallback?: number) => {
+  const ms = ts?.toDate ? ts.toDate().getTime() : ts?.seconds ? ts.seconds * 1000 : msFallback || 0;
+  if (!ms) return 'now';
+  const m = Math.max(0, Math.floor((Date.now() - ms) / 60000));
   if (m < 1) return 'now';
   if (m < 60) return `${m}m`;
   if (m < 1440) return `${Math.floor(m / 60)}h`;
   return `${Math.floor(m / 1440)}d`;
 };
 
-export function NotificationModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+export function ActivityFeedContent({
+  active,
+  onClose,
+}: {
+  active: boolean;
+  onClose: () => void;
+}) {
   const { c } = useTheme();
+  const { lang } = useLang();
+  const L = UI_STR[lang] || UI_STR.English;
+  const fLabels = FILTER_LABELS[lang] || FILTER_LABELS.English;
   const router = useRouter();
   const uid = auth.currentUser?.uid || '';
-  const [filter, setFilter] = useState<'all' | 'following' | 'unread'>('all');
-  const [lim, setLim] = useState(25);
+
+  const [filter, setFilter] = useState<FilterKey>('all');
   const [loading, setLoading] = useState(true);
-  const [items, setItems] = useState<any[]>([]);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [hasMore, setHasMore] = useState(true);
+  const [recentItems, setRecentItems] = useState<AppNotification[]>([]);
+  const [olderItems, setOlderItems] = useState<AppNotification[]>([]);
+  const cursorRef = useRef<QueryDocumentSnapshot<DocumentData> | null>(null);
   const [me, setMe] = useState<any>({});
   const [usersMap, setUsersMap] = useState<Record<string, any>>({});
   const [postsMap, setPostsMap] = useState<Record<string, any>>({});
   const [storiesMap, setStoriesMap] = useState<Record<string, any>>({});
+  const [busyId, setBusyId] = useState<string | null>(null);
   const [viewStory, setViewStory] = useState<any[] | null>(null);
-  const hasLoadedRef = useRef(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [schedModalOpen, setSchedModalOpen] = useState(false);
 
   useEffect(() => {
-    if (!uid || !visible) {
-      hasLoadedRef.current = false;
-      return;
+    if (!uid || !active) return;
+    setLoading(true);
+    setOlderItems([]);
+    setHasMore(true);
+
+    const uMe = onSnapshot(doc(db, 'users', uid), (s) => {
+      if (s.exists()) setMe({ id: s.id, ...s.data() });
+    }, () => {});
+
+    const uNotif = subscribeToRecentNotifications(
+      uid,
+      30,
+      (list, last) => {
+        setRecentItems(list);
+        if (!cursorRef.current && last) cursorRef.current = last;
+        if (list.length < 30) setHasMore(false);
+        setLoading(false);
+      },
+      () => setLoading(false)
+    );
+
+    return () => {
+      uMe();
+      uNotif();
+    };
+  }, [uid, active]);
+
+  const allItems = useMemo(() => {
+    const map = new Map<string, AppNotification>();
+    recentItems.forEach((n) => map.set(n.id, n));
+    olderItems.forEach((n) => { if (!map.has(n.id)) map.set(n.id, n); });
+    return Array.from(map.values());
+  }, [recentItems, olderItems]);
+
+  // Bounded hydration: only fetch users/posts/stories referenced in loaded notifications
+  useEffect(() => {
+    if (!active || !allItems.length) return;
+    const missingUids = Array.from(new Set(allItems.map((i) => i.fromUid).filter((id) => id && !usersMap[id])));
+    if (missingUids.length) {
+      fetchUsersByIds(missingUids.slice(0, 30)).then((list) => {
+        if (!list.length) return;
+        setUsersMap((prev) => {
+          const next = { ...prev };
+          list.forEach((u) => { next[u.id] = u; });
+          return next;
+        });
+      }).catch(() => {});
     }
-    const u2 = onSnapshot(collection(db, 'users'), (s) => {
-      const m: Record<string, any> = {};
-      s.docs.forEach((d) => { m[d.id] = { id: d.id, ...d.data() }; });
-      setUsersMap(m);
-      if (m[uid]) setMe(m[uid]);
-    }, () => {});
-    const u3 = onSnapshot(collection(db, 'posts'), (s) => {
-      const m: Record<string, any> = {}; s.docs.forEach((d) => { m[d.id] = { id: d.id, ...d.data() }; }); setPostsMap(m);
-    }, () => {});
-    const u4 = onSnapshot(collection(db, 'stories'), (s) => {
-      const m: Record<string, any> = {}; s.docs.forEach((d) => { m[d.id] = { id: d.id, ...d.data() }; }); setStoriesMap(m);
-    }, () => {});
-    return () => { u2(); u3(); u4(); };
-  }, [uid, visible]);
 
-  useEffect(() => {
-    if (!uid || !visible) return;
-    if (!hasLoadedRef.current) setLoading(true);
-    const u1 = onSnapshot(query(collection(db, 'notifications'), where('toUid', '==', uid), orderBy('createdAt', 'desc'), limit(lim)), (s) => {
-      setItems(s.docs.map((d) => ({ id: d.id, ...d.data() })));
-      hasLoadedRef.current = true;
-      setLoading(false);
-    }, () => {
-      hasLoadedRef.current = true;
-      setLoading(false);
+    const missingPosts = Array.from(new Set(allItems.map((i) => i.postId || i.reelId || '').filter((id) => id && !postsMap[id]))).slice(0, 15);
+    missingPosts.forEach((pid) => {
+      getDoc(doc(db, 'posts', pid)).then((s) => {
+        if (s.exists()) setPostsMap((p) => ({ ...p, [pid]: { id: s.id, ...s.data() } }));
+      }).catch(() => {});
     });
-    return () => { u1(); };
-  }, [uid, visible, lim]);
+
+    const missingStories = Array.from(new Set(allItems.map((i) => i.storyId || '').filter((id) => id && !storiesMap[id]))).slice(0, 10);
+    missingStories.forEach((sid) => {
+      getDoc(doc(db, 'stories', sid)).then((s) => {
+        if (s.exists()) setStoriesMap((p) => ({ ...p, [sid]: { id: s.id, ...s.data() } }));
+      }).catch(() => {});
+    });
+  }, [active, allItems]);
+
+  const loadOlder = useCallback(async () => {
+    if (!uid || loadingMore || !hasMore || !cursorRef.current) return;
+    setLoadingMore(true);
+    try {
+      const res = await fetchOlderNotifications(uid, cursorRef.current, 25);
+      if (res.items.length) setOlderItems((prev) => [...prev, ...res.items]);
+      if (res.lastDoc) cursorRef.current = res.lastDoc;
+      setHasMore(res.hasMore);
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [uid, loadingMore, hasMore]);
 
   const grouped = useMemo(() => {
-    const filtered = items.filter((n) => {
-      if (filter === 'unread') return !n.read;
+    const filtered = allItems.filter((n) => {
       if (filter === 'following') return Array.isArray(me?.following) && me.following.includes(n.fromUid);
+      if (filter === 'mentions') return n.type === 'mention' || n.type === 'tag';
+      if (filter === 'comments') return n.type === 'comment' || n.type === 'reply';
+      if (filter === 'likes') return n.type === 'like' || n.type === 'story_like';
+      if (filter === 'requests') return n.type === 'follow_request' || n.type === 'collab_invite';
       return true;
     });
-    const out: any[] = [];
-    const likeGroups: Record<string, any> = {};
-    filtered.forEach((n) => {
-      if (n.type === 'like' && n.postId) {
-        if (!likeGroups[n.postId]) {
-          likeGroups[n.postId] = { ...n, groupCount: 1, groupIds: [n.id] };
-          out.push(likeGroups[n.postId]);
-        } else {
-          likeGroups[n.postId].groupCount += 1;
-          likeGroups[n.postId].groupIds.push(n.id);
-          if (!n.read) likeGroups[n.postId].read = false;
-        }
-      } else out.push(n);
-    });
-    return out;
-  }, [items, filter, me]);
-
-  const markRead = (item: any) => {
-    const ids = item.groupIds || [item.id];
-    ids.forEach((id: string) => updateDoc(doc(db, 'notifications', id), { read: true }).catch(() => {}));
-  };
+    return groupNotifications(filtered);
+  }, [allItems, filter, me]);
 
   const handleFollowBack = async (targetUid: string) => {
+    if (!uid || !targetUid) return;
     const isF = Array.isArray(me?.following) && me.following.includes(targetUid);
     await updateDoc(doc(db, 'users', uid), { following: isF ? arrayRemove(targetUid) : arrayUnion(targetUid) }).catch(() => {});
     await updateDoc(doc(db, 'users', targetUid), { followers: isF ? arrayRemove(uid) : arrayUnion(uid) }).catch(() => {});
-  };
-
-  const handleReq = async (item: any, accept: boolean) => {
-    await updateDoc(doc(db, 'notifications', item.id), { actionStatus: accept ? 'accepted' : 'declined', read: true }).catch(() => {});
-    if (accept && item.fromUid) {
-      await updateDoc(doc(db, 'users', uid), { followers: arrayUnion(item.fromUid) }).catch(() => {});
-      await updateDoc(doc(db, 'users', item.fromUid), { following: arrayUnion(uid) }).catch(() => {});
+    if (!isF) {
+      sendNotification({
+        toUid: targetUid,
+        fromUid: uid,
+        fromUsername: me?.username || 'user',
+        fromAvatar: me?.photoUrl || me?.avatar || '',
+        type: 'follow',
+        message: 'started following you.',
+      }).catch(() => {});
     }
   };
 
-  const onTapItem = (item: any) => {
-    markRead(item);
+  const handleFollowReq = async (item: AppNotification, accept: boolean) => {
+    if (!uid || busyId === item.id) return;
+    setBusyId(item.id);
+    try {
+      await markNotificationRead(item.id);
+      await updateDoc(doc(db, 'notifications', item.id), {
+        actionStatus: accept ? 'accepted' : 'declined',
+        status: accept ? 'accepted' : 'declined',
+      }).catch(() => {});
+      await updateDoc(doc(db, 'users', uid), accept
+        ? { followers: arrayUnion(item.fromUid), followRequests: arrayRemove(item.fromUid) }
+        : { followRequests: arrayRemove(item.fromUid) }
+      ).catch(() => {});
+      if (accept && item.fromUid) {
+        await updateDoc(doc(db, 'users', item.fromUid), { following: arrayUnion(uid) }).catch(() => {});
+        await sendNotification({
+          toUid: item.fromUid,
+          fromUid: uid,
+          fromUsername: me?.username || 'user',
+          fromAvatar: me?.photoUrl || me?.avatar || '',
+          type: 'follow_accepted',
+          message: 'accepted your follow request.',
+        });
+      }
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleCollab = async (item: AppNotification, accept: boolean) => {
+    if (!uid || !item.postId || busyId === item.id) return;
+    setBusyId(item.id);
+    try {
+      await respondCollabInvite(item.postId, uid, accept);
+      await updateDoc(doc(db, 'notifications', item.id), {
+        actionStatus: accept ? 'accepted' : 'declined',
+        status: accept ? 'accepted' : 'declined',
+        read: true,
+      }).catch(() => {});
+      Alert.alert(accept ? 'Accepted' : 'Declined', accept ? 'You are now a collaborator on this post.' : 'Collaborator invite declined.');
+    } catch {
+      Alert.alert('Error', 'Could not update collaborator invite.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const confirmDelete = (item: AppNotification) => {
+    Alert.alert(L.removeTitle, L.removeMsg, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: L.del,
+        style: 'destructive',
+        onPress: () => {
+          const ids = item.groupIds?.length ? item.groupIds : [item.id];
+          deleteNotification(ids);
+          setRecentItems((prev) => prev.filter((x) => !ids.includes(x.id)));
+          setOlderItems((prev) => prev.filter((x) => !ids.includes(x.id)));
+        },
+      },
+    ]);
+  };
+
+  const onTapItem = (item: AppNotification) => {
+    markNotificationRead(item.groupIds?.length ? item.groupIds : item.id);
+    if (item.type === 'scheduled_published') {
+      onClose();
+      router.push('/profile' as any);
+      return;
+    }
+    if (item.type === 'scheduled_failed') {
+      setSchedModalOpen(true);
+      return;
+    }
     if (item.storyId) {
       const st = storiesMap[item.storyId];
       if (st && (!st.expiresAt || st.expiresAt > Date.now())) setViewStory([st]);
@@ -123,91 +276,168 @@ export function NotificationModal({ visible, onClose }: { visible: boolean; onCl
   };
 
   return (
-    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
-      <View style={[s.wrap, { backgroundColor: c.background }]}>
-        <View style={[s.hdr, { borderBottomColor: c.border }]}>
-          <TouchableOpacity onPress={onClose}><Ionicons name="arrow-back" size={24} color={c.text} /></TouchableOpacity>
-          <Text style={{ color: c.text, fontSize: 18, fontWeight: '800' }}>Notifications</Text>
-          <TouchableOpacity onPress={() => items.filter((i) => !i.read).forEach((i) => updateDoc(doc(db, 'notifications', i.id), { read: true }).catch(() => {}))}>
-            <Ionicons name="checkmark-done" size={22} color={c.accentText || BRAND} />
-          </TouchableOpacity>
-        </View>
+    <View style={[s.wrap, { backgroundColor: c.background }]}>
+      <View style={[s.hdr, { borderBottomColor: c.border }]}>
+        <TouchableOpacity onPress={onClose} hitSlop={10} accessibilityLabel="Back" accessibilityRole="button">
+          <Ionicons name="arrow-back" size={24} color={c.text} />
+        </TouchableOpacity>
+        <Text style={{ color: c.text, fontSize: 18, fontWeight: '800', flex: 1, marginLeft: 12 }}>{L.title}</Text>
+        <TouchableOpacity
+          onPress={() => markAllNotificationsRead(allItems)}
+          hitSlop={10}
+          style={{ marginRight: 14 }}
+          accessibilityLabel="Mark all read"
+          accessibilityRole="button"
+        >
+          <Ionicons name="checkmark-done" size={22} color={BRAND} />
+        </TouchableOpacity>
+        <TouchableOpacity onPress={() => setSettingsOpen(true)} hitSlop={10} accessibilityLabel="Notification settings" accessibilityRole="button">
+          <Ionicons name="settings-outline" size={22} color={c.text} />
+        </TouchableOpacity>
+      </View>
 
-        <View style={s.tabs}>
-          {(['all', 'following', 'unread'] as const).map((t) => (
-            <TouchableOpacity key={t} onPress={() => setFilter(t)} style={[s.pill, { backgroundColor: filter === t ? BRAND : c.surface }]}>
-              <Text style={{ color: filter === t ? BRAND_TEXT : c.text, fontWeight: '700', fontSize: 13, textTransform: 'capitalize' }}>{t}</Text>
+      <View style={{ paddingVertical: 10 }}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 14, gap: 8 }}>
+          {(['all', 'following', 'mentions', 'comments', 'likes', 'requests'] as FilterKey[]).map((t) => (
+            <TouchableOpacity
+              key={t}
+              onPress={() => setFilter(t)}
+              style={[s.pill, { backgroundColor: filter === t ? BRAND : c.input }]}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: filter === t }}
+            >
+              <Text style={{ color: filter === t ? BRAND_TEXT : c.text, fontWeight: '700', fontSize: 13 }}>{fLabels[t]}</Text>
             </TouchableOpacity>
           ))}
-        </View>
-
-        {loading ? <ActivityIndicator size="large" color={c.accentText || BRAND} style={{ marginTop: 40 }} /> : (
-          <FlatList
-            data={grouped}
-            keyExtractor={(i) => i.id}
-            onEndReached={() => { if (!loading && items.length >= lim) setLim((n) => n + 20); }}
-            onEndReachedThreshold={0.4}
-            ListEmptyComponent={
-              <View style={{ alignItems: 'center', marginTop: 80 }}>
-                <Ionicons name="heart-outline" size={48} color={c.muted} />
-                <Text style={{ color: c.text, fontWeight: '700', fontSize: 16, marginTop: 12 }}>You're all caught up!</Text>
-              </View>
-            }
-            renderItem={({ item }) => {
-              const u = usersMap[item.fromUid];
-              const dp = u?.photoUrl || u?.avatar || '';
-              const post = postsMap[item.postId || item.reelId];
-              const st = storiesMap[item.storyId];
-              const thumb = item.mediaUrl || st?.mediaUrl || (post?.mediaType === 'video' ? post?.mediaUrl?.replace(/\.[^/.]+$/, '.jpg') : post?.mediaUrl);
-              const isF = Array.isArray(me?.following) && me.following.includes(item.fromUid);
-              const msg = item.groupCount > 1 ? `and ${item.groupCount - 1} others liked your post.` : item.message;
-
-              return (
-                <TouchableOpacity style={[s.row, !item.read && { backgroundColor: `${BRAND}18` }]} onPress={() => onTapItem(item)}>
-                  {!item.read && <View style={s.blueDot} />}
-                  <TouchableOpacity onPress={() => { onClose(); if (item.fromUid) router.push(`/user/${item.fromUid}` as any); }}>
-                    {dp ? <Image source={{ uri: dp }} style={s.av} /> : <View style={[s.av, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}><Ionicons name="person" size={20} color={BRAND_TEXT} /></View>}
-                  </TouchableOpacity>
-                  <View style={{ flex: 1 }}>
-                    <Text style={{ color: c.text, fontSize: 14, lineHeight: 19 }}>
-                      <Text style={{ fontWeight: '800' }}>{item.fromUsername || u?.username || 'Deleted user'} </Text>
-                      {msg} <Text style={{ color: c.muted, fontSize: 12 }}>{relTime(item.createdAt)}</Text>
-                    </Text>
-                    {item.type === 'follow_request' && item.actionStatus === 'pending' && (
-                      <View style={{ flexDirection: 'row', gap: 8, marginTop: 6 }}>
-                        <TouchableOpacity onPress={() => handleReq(item, true)} style={s.reqBtn}><Text style={{ color: BRAND_TEXT, fontWeight: '700', fontSize: 12 }}>Confirm</Text></TouchableOpacity>
-                        <TouchableOpacity onPress={() => handleReq(item, false)} style={[s.reqBtn, { backgroundColor: c.surface }]}><Text style={{ color: c.text, fontWeight: '700', fontSize: 12 }}>Delete</Text></TouchableOpacity>
-                      </View>
-                    )}
-                    {item.type === 'follow_request' && item.actionStatus !== 'pending' && (
-                      <Text style={{ color: c.muted, fontSize: 12, marginTop: 2, textTransform: 'capitalize' }}>{item.actionStatus}</Text>
-                    )}
-                  </View>
-                  {item.type === 'follow' && item.fromUid ? (
-                    <TouchableOpacity onPress={() => handleFollowBack(item.fromUid)} style={[s.fBtn, { backgroundColor: isF ? c.surface : BRAND }]}>
-                      <Text style={{ color: isF ? c.text : BRAND_TEXT, fontWeight: '700', fontSize: 12 }}>{isF ? 'Following' : 'Follow Back'}</Text>
-                    </TouchableOpacity>
-                  ) : thumb ? <Image source={{ uri: thumb }} style={s.thumb} /> : null}
-                </TouchableOpacity>
-              );
-            }}
-          />
-        )}
+        </ScrollView>
       </View>
+
+      {loading ? <ActivityIndicator size="large" color={BRAND} style={{ marginTop: 40 }} /> : (
+        <FlatList
+          data={grouped}
+          keyExtractor={(i) => i.id}
+          onEndReached={loadOlder}
+          onEndReachedThreshold={0.4}
+          ListEmptyComponent={
+            <View style={{ alignItems: 'center', marginTop: 80, paddingHorizontal: 28 }}>
+              <Ionicons name="heart-outline" size={48} color={c.muted} />
+              <Text style={{ color: c.text, fontWeight: '700', fontSize: 16, marginTop: 12 }}>{L.caughtUp}</Text>
+              <Text style={{ color: c.muted, fontSize: 13, marginTop: 4, textAlign: 'center' }}>{L.emptySub}</Text>
+            </View>
+          }
+          ListFooterComponent={
+            hasMore ? (
+              <TouchableOpacity onPress={loadOlder} style={s.loadMore} disabled={loadingMore}>
+                {loadingMore ? <ActivityIndicator size="small" color={BRAND} /> : <Text style={{ color: BRAND, fontWeight: '700', fontSize: 13 }}>{L.loadOlder}</Text>}
+              </TouchableOpacity>
+            ) : <View style={{ height: 24 }} />
+          }
+          renderItem={({ item }) => {
+            const u = usersMap[item.fromUid];
+            const dp = u?.photoUrl || u?.avatar || item.fromAvatar || '';
+            const post = postsMap[item.postId || item.reelId || ''];
+            const st = storiesMap[item.storyId || ''];
+            const thumb = item.mediaUrl || st?.mediaUrl || (post?.mediaType === 'video' ? post?.thumbnailUrl || post?.mediaUrl?.replace(/\.[^/.]+$/, '.jpg') : post?.mediaUrl);
+            const isF = Array.isArray(me?.following) && me.following.includes(item.fromUid);
+            const actStatus = item.actionStatus || item.status || '';
+            const isPendingFollowReq = item.type === 'follow_request' && actStatus !== 'accepted' && actStatus !== 'declined';
+            const isPendingCollab = item.type === 'collab_invite' && !!item.postId && actStatus !== 'accepted' && actStatus !== 'declined';
+
+            let msg = item.message || 'interacted with you.';
+            if ((item.groupCount || 1) > 1) {
+              if (item.type === 'follow') msg = `and ${item.groupCount! - 1} others started following you.`;
+              else if (item.type === 'story_like') msg = `and ${item.groupCount! - 1} others liked your story.`;
+              else msg = `and ${item.groupCount! - 1} others liked your post.`;
+            }
+
+            return (
+              <TouchableOpacity
+                style={[s.row, { borderBottomColor: c.border }, !item.read && { backgroundColor: `${BRAND}0F` }]}
+                onPress={() => onTapItem(item)}
+                onLongPress={() => confirmDelete(item)}
+                accessibilityLabel={`${item.fromUsername || 'User'} ${msg}`}
+              >
+                {!item.read && <View style={s.blueDot} />}
+                <TouchableOpacity onPress={() => { onClose(); if (item.fromUid) router.push(`/user/${item.fromUid}` as any); }}>
+                  {dp ? (
+                    <Image source={{ uri: dp }} style={s.av} />
+                  ) : (
+                    <View style={[s.av, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}>
+                      <Ionicons name={item.type?.startsWith('scheduled_') ? 'calendar' : 'person'} size={20} color={BRAND_TEXT} />
+                    </View>
+                  )}
+                </TouchableOpacity>
+                <View style={{ flex: 1 }}>
+                  <Text style={{ color: c.text, fontSize: 14, lineHeight: 19 }}>
+                    <Text style={{ fontWeight: '800' }}>{u?.username || item.fromUsername || 'user'} </Text>
+                    {msg} <Text style={{ color: c.muted, fontSize: 12 }}>{relTime(item.createdAt, item.createdAtMs)}</Text>
+                  </Text>
+                  {isPendingFollowReq && (
+                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 7 }}>
+                      <TouchableOpacity disabled={busyId === item.id} onPress={() => handleFollowReq(item, true)} style={s.reqBtn}>
+                        <Text style={{ color: BRAND_TEXT, fontWeight: '700', fontSize: 12 }}>{L.confirm}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity disabled={busyId === item.id} onPress={() => handleFollowReq(item, false)} style={[s.reqBtn, { backgroundColor: c.input }]}>
+                        <Text style={{ color: c.text, fontWeight: '700', fontSize: 12 }}>{L.del}</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                  {isPendingCollab && (
+                    <View style={{ flexDirection: 'row', gap: 8, marginTop: 7 }}>
+                      <TouchableOpacity disabled={busyId === item.id} onPress={() => handleCollab(item, true)} style={s.reqBtn}>
+                        <Text style={{ color: BRAND_TEXT, fontWeight: '700', fontSize: 12 }}>{L.accept}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity disabled={busyId === item.id} onPress={() => handleCollab(item, false)} style={[s.reqBtn, { backgroundColor: c.input }]}>
+                        <Text style={{ color: c.text, fontWeight: '700', fontSize: 12 }}>{L.decline}</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+                  {(item.type === 'follow_request' || item.type === 'collab_invite') && (actStatus === 'accepted' || actStatus === 'declined') && (
+                    <Text style={{ color: c.muted, fontSize: 12, marginTop: 3, textTransform: 'capitalize' }}>{actStatus}</Text>
+                  )}
+                </View>
+
+                {(item.type === 'follow' || item.type === 'follow_accepted') && item.fromUid ? (
+                  <TouchableOpacity onPress={() => handleFollowBack(item.fromUid)} style={[s.fBtn, { backgroundColor: isF ? c.input : BRAND }]}>
+                    <Text style={{ color: isF ? c.text : BRAND_TEXT, fontWeight: '700', fontSize: 12 }}>{isF ? L.following : L.followBack}</Text>
+                  </TouchableOpacity>
+                ) : thumb ? (
+                  <Image source={{ uri: thumb }} style={s.thumb} />
+                ) : null}
+
+                <TouchableOpacity onPress={() => confirmDelete(item)} hitSlop={8} accessibilityLabel="Delete notification">
+                  <Ionicons name="trash-outline" size={16} color={c.muted} />
+                </TouchableOpacity>
+              </TouchableOpacity>
+            );
+          }}
+        />
+      )}
+
       <StoryViewerModal visible={!!viewStory} stories={viewStory || []} onClose={() => setViewStory(null)} />
+      <NotificationSettingsModal visible={settingsOpen} uid={uid} onClose={() => setSettingsOpen(false)} />
+      <ScheduledContentModal visible={schedModalOpen} onClose={() => setSchedModalOpen(false)} />
+    </View>
+  );
+}
+
+export function NotificationModal({ visible, onClose }: { visible: boolean; onClose: () => void }) {
+  return (
+    <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
+      <ActivityFeedContent active={visible} onClose={onClose} />
     </Modal>
   );
 }
 
 const s = StyleSheet.create({
   wrap: { flex: 1, paddingTop: 46 },
-  hdr: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingBottom: 12, borderBottomWidth: 0.5 },
-  tabs: { flexDirection: 'row', gap: 8, paddingHorizontal: 14, paddingVertical: 10 },
-  pill: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16 },
-  row: { flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 14, paddingVertical: 11 },
+  hdr: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 14, paddingBottom: 12, borderBottomWidth: 0.5 },
+  pill: { paddingHorizontal: 14, paddingVertical: 7, borderRadius: 18 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 14, paddingVertical: 11, borderBottomWidth: 0.5 },
   blueDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: '#3B82F6' },
   av: { width: 44, height: 44, borderRadius: 22 },
   thumb: { width: 44, height: 44, borderRadius: 6 },
   fBtn: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 8 },
   reqBtn: { backgroundColor: BRAND, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 8 },
+  loadMore: { alignItems: 'center', paddingVertical: 16 },
 });
