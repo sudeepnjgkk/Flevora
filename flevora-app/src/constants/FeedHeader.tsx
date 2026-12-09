@@ -13,6 +13,7 @@ import { LiveSetupModal } from './LiveSetupModal';
 import { LiveDiscoveryModal } from './LiveDiscoveryModal';
 import { LiveViewerModal } from './LiveViewerModal';
 import { canUserAccessLive } from './liveSystem';
+import { subscribeToUnreadCount } from './notify';
 import UploadScreen from '../app/upload';
 
 export { CommentModal } from './CommentModal';
@@ -56,7 +57,7 @@ export function FeedHeader() {
       () => {}
     );
     if (!uid) return () => { u1(); u2(); uLive(); };
-    const u3 = onSnapshot(query(collection(db, 'notifications'), where('toUid', '==', uid), where('read', '==', false)), (sn) => setUnreadCount(sn.size), () => {});
+    const u3 = subscribeToUnreadCount(uid, setUnreadCount);
     const u4 = onSnapshot(doc(db, 'users', uid), (d) => { if (d.exists()) setMe({ id: d.id, ...d.data() }); }, () => {});
     return () => { u1(); u2(); uLive(); u3(); u4(); };
   }, [uid]);
@@ -91,7 +92,7 @@ export function FeedHeader() {
           <TouchableOpacity onPress={() => setMenuOpen(true)} hitSlop={8}>
             <Ionicons name="add-circle-outline" size={28} color={c.text} />
           </TouchableOpacity>
-          <TouchableOpacity onPress={() => setNotifOpen(true)} hitSlop={8}>
+          <TouchableOpacity onPress={() => setNotifOpen(true)} hitSlop={8} accessibilityLabel="Activity notifications">
             <Ionicons name={unreadCount > 0 ? 'heart' : 'heart-outline'} size={26} color={unreadCount > 0 ? NEON.pink : c.text} />
             {unreadCount > 0 && (
               <View style={[s.badge, { borderColor: c.background }]}>
