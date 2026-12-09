@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  View, Text, FlatList, TouchableOpacity, Pressable, Image, Alert,
+  View, Text, FlatList, TouchableOpacity, Image, Alert,
   StyleSheet, Dimensions, ActivityIndicator, AppState, Share, PanResponder,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,7 +27,7 @@ import {
 } from '../constants/reelsSystem';
 import { BRAND, NEON } from '../constants/theme';
 import { useLang } from '../constants/i18n';
-import { AnimatedLikeButton } from '../constants/LikeComponents';
+import { AnimatedLikeButton, DoubleTapHeartOverlay } from '../constants/LikeComponents';
 import { formatLikeCount, togglePostLike } from '../constants/likeSystem';
 import { SaveButton, SaveCollectionSheet } from '../constants/SaveModals';
 import { toggleSavePost } from '../constants/saveSystem';
@@ -80,10 +80,7 @@ function ReelItem({
   const [hold2x, setHold2x] = useState(false);
   const [locked2x, setLocked2x] = useState(false);
   const [slideLockReady, setSlideLockReady] = useState(false);
-  const [heartPop, setHeartPop] = useState(false);
 
-  const lastTap = useRef(0);
-  const tapTimer = useRef<any>(null);
   const holdTimer = useRef<any>(null);
   const holdingRef = useRef(false);
   const slideReadyRef = useRef(false);
@@ -313,36 +310,20 @@ function ReelItem({
 
   const triggerLike = async (forceLike = false) => {
     if (screenLocked || likeBusyRef.current) return;
-    if (forceLike) { setHeartPop(true); setTimeout(() => setHeartPop(false), 650); }
     const prevCount = likeCount;
     likeBusyRef.current = true;
-    await togglePostLike({
-      post: item,
-      myUid: uid,
-      me,
-      targetUser: owner,
-      forceLike,
-      onOptimistic: (nextLiked) => { setLiked(nextLiked); setLikeCount(Math.max(0, prevCount + (nextLiked ? 1 : -1))); },
-      onRollback: (wasLiked) => { setLiked(wasLiked); setLikeCount(prevCount); },
-    });
-    likeBusyRef.current = false;
-  };
-
-  const handleCenterPress = () => {
-    if (screenLocked) return;
-    if (!autoplayAllowed && !manualStarted) {
-      setManualStarted(true);
-      setPaused(false);
-      return;
-    }
-    const now = Date.now();
-    if (now - lastTap.current < 280) {
-      if (tapTimer.current) clearTimeout(tapTimer.current);
-      lastTap.current = 0;
-      triggerLike(true);
-    } else {
-      lastTap.current = now;
-      tapTimer.current = setTimeout(() => setPaused((p) => !p), 270);
+    try {
+      await togglePostLike({
+        post: item,
+        myUid: uid,
+        me,
+        targetUser: owner,
+        forceLike,
+        onOptimistic: (nextLiked) => { setLiked(nextLiked); setLikeCount(Math.max(0, prevCount + (nextLiked ? 1 : -1))); },
+        onRollback: (wasLiked) => { setLiked(wasLiked); setLikeCount(prevCount); },
+      });
+    } finally {
+      likeBusyRef.current = false;
     }
   };
 
@@ -394,7 +375,30 @@ function ReelItem({
       {!!filterPreset && filterPreset.opacity > 0 && (
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity }]} />
       )}
-      <Pressable onPress={handleCenterPress} onLongPress={() => !screenLocked && setOptOpen(true)} delayLongPress={450} style={[StyleSheet.absoluteFill, { zIndex: 1 }]} />
+
+      <DoubleTapHeartOverlay
+        onDoubleTap={() => {
+          if (screenLocked) return;
+          if (!autoplayAllowed && !manualStarted) {
+            setManualStarted(true);
+            setPaused(false);
+            return;
+          }
+          triggerLike(true);
+        }}
+        onSingleTap={() => {
+          if (screenLocked) return;
+          if (!autoplayAllowed && !manualStarted) {
+            setManualStarted(true);
+            setPaused(false);
+            return;
+          }
+          setPaused((p) => !p);
+        }}
+        style={[StyleSheet.absoluteFill, { zIndex: 1 }]}
+      >
+        <View style={StyleSheet.absoluteFill} pointerEvents="none" />
+      </DoubleTapHeartOverlay>
 
       {!screenLocked && (
         <>
@@ -421,7 +425,6 @@ function ReelItem({
         </View>
       )}
       {paused && !videoErr && (autoplayAllowed || manualStarted) && <Ionicons name="play" size={56} color="rgba(255,255,255,0.85)" style={s.centerIcon} pointerEvents="none" />}
-      {heartPop && <Ionicons name="heart" size={86} color="#EF4444" style={s.centerIcon} pointerEvents="none" />}
 
       {is2xActive && (
         <View style={s.hintPill} pointerEvents="none">
