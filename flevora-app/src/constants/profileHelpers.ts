@@ -1,9 +1,10 @@
 import {
   collection, query, where, limit, getDocs, getDoc,
-  doc, updateDoc, arrayUnion, arrayRemove, addDoc, serverTimestamp, documentId,
+  doc, updateDoc, arrayUnion, arrayRemove, documentId,
   QueryDocumentSnapshot, DocumentData,
 } from 'firebase/firestore';
 import { db } from '../config';
+import { sendNotification } from './notify';
 
 const CLOUD_NAME = 'faqfo0lu';
 const UPLOAD_PRESET = 'flevora_upload';
@@ -52,14 +53,14 @@ export async function checkUsernameAvailable(rawUsername: string, myUid: string)
 export async function fetchUserPostsPage(
   targetUid: string,
   _cursor: QueryDocumentSnapshot<DocumentData> | null,
-  _pageSize = 18
+  pageSize = 50
 ) {
   if (!targetUid) return { items: [], lastDoc: null, hasMore: false };
-  const snap = await getDocs(query(collection(db, 'posts'), where('uid', '==', targetUid), limit(100)));
+  const snap = await getDocs(query(collection(db, 'posts'), where('uid', '==', targetUid), limit(pageSize)));
   let items = snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((p: any) => !p.isDeleted && p.status !== 'deleted');
 
   try {
-    const collabSnap = await getDocs(query(collection(db, 'posts'), where('collaborators', 'array-contains', targetUid), limit(30)));
+    const collabSnap = await getDocs(query(collection(db, 'posts'), where('collaborators', 'array-contains', targetUid), limit(25)));
     const seen = new Set(items.map((x: any) => x.id));
     const collabItems = collabSnap.docs
       .map((d) => ({ id: d.id, ...d.data() }))
@@ -71,7 +72,7 @@ export async function fetchUserPostsPage(
 
   return {
     items,
-    lastDoc: snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null,
+    lastDoc: null,
     hasMore: false,
   };
 }
@@ -79,17 +80,17 @@ export async function fetchUserPostsPage(
 export async function fetchTaggedPostsPage(
   usernameLower: string,
   _cursor: QueryDocumentSnapshot<DocumentData> | null,
-  _pageSize = 18
+  pageSize = 50
 ) {
   if (!usernameLower) return { items: [], lastDoc: null, hasMore: false };
-  const snap = await getDocs(query(collection(db, 'posts'), where('taggedUsers', 'array-contains', usernameLower), limit(50)));
+  const snap = await getDocs(query(collection(db, 'posts'), where('taggedUsers', 'array-contains', usernameLower), limit(pageSize)));
   const items = snap.docs
     .map((d) => ({ id: d.id, ...d.data() }))
     .filter((p: any) => !p.isDeleted && p.status !== 'deleted')
     .sort((a: any, b: any) => (b.createdAt?.seconds || 0) - (a.createdAt?.seconds || 0));
   return {
     items,
-    lastDoc: snap.docs.length > 0 ? snap.docs[snap.docs.length - 1] : null,
+    lastDoc: null,
     hasMore: false,
   };
 }
@@ -110,23 +111,24 @@ export async function fetchPostsByIds(ids: string[]): Promise<any[]> {
 export async function fetchUsersByIds(ids: string[]): Promise<any[]> {
   if (!ids.length) return [];
   const unique = Array.from(new Set(ids.filter(Boolean))).slice(0, 50);
+  const byId: Record<string, any> = {};
   const chunks: string[][] = [];
   for (let i = 0; i < unique.length; i += 10) chunks.push(unique.slice(i, i + 10));
-  const map: Record<string, any> = {};
-  await Promise.all(
-    chunks.map(async (c) => {
-      try {
-        const snap = await getDocs(query(collection(db, 'users'), where(documentId(), 'in', c)));
-        snap.docs.forEach((d) => { map[d.id] = { id: d.id, ...d.data() }; });
-      } catch {
-        await Promise.all(c.map(async (id) => {
-          const s = await getDoc(doc(db, 'users', id)).catch(() => null);
-          if (s?.exists()) map[s.id] = { id: s.id, ...s.data() };
-        }));
-      }
-    })
-  );
-  return unique.map((id) => map[id]).filter((u) => u && u.status !== 'deleted');
+
+  for (const c of chunks) {
+    try {
+      const snap = await getDocs(query(collection(db, 'users'), where(documentId(), 'in', c)));
+      snap.docs.forEach((d) => { byId[d.id] = { id: d.id, ...d.data() }; });
+    } catch {
+      const singles = await Promise.all(c.map((id) => getDoc(doc(db, 'users', id)).catch(() => null)));
+      singles.forEach((d) => {
+        if (d && d.exists()) byId[d.id] = { id: d.id, ...d.data() };
+      });
+    }
+  }
+  return unique
+    .map((id) => byId[id])
+    .filter((u) => u && u.status !== 'deleted');
 }
 
 export async function removeFollower(myUid: string, followerUid: string) {
@@ -138,16 +140,16 @@ export async function respondFollowRequest(myUid: string, requesterUid: string, 
   await updateDoc(doc(db, 'users', myUid), { followRequests: arrayRemove(requesterUid) });
   if (accept) {
     await updateDoc(doc(db, 'users', myUid), { followers: arrayUnion(requesterUid) });
-    await updateDoc(doc(db, 'users', requesterUid), { following: arrayUnion(myUid) }).catch(() => {});
-    const me = await getDoc(doc(db, 'users', myUid));
-    await addDoc(collection(db, 'notifications'), {
+    await updateDoc(doc(db, 'users', requesterUid), { following: arrayUnion(myUid) });
+    const me = await getDoc(doc(db, 'users', myUid)).catch(() => null);
+    const meData = me?.data() || {};
+    await sendNotification({
       toUid: requesterUid,
       fromUid: myUid,
-      fromUsername: me.data()?.username || 'user',
-      type: 'follow',
+      fromUsername: meData.username || 'user',
+      fromAvatar: meData.photoUrl || meData.avatar || '',
+      type: 'follow_accepted',
       message: 'accepted your follow request.',
-      read: false,
-      createdAt: serverTimestamp(),
     }).catch(() => {});
   }
 }
