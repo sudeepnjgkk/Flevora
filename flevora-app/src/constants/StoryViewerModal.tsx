@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Modal, View, Text, TouchableOpacity, Pressable, Image, TextInput, FlatList,
-  Animated, KeyboardAvoidingView, StyleSheet, Share, Alert,
+  Animated, KeyboardAvoidingView, Platform, StyleSheet, Share, Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { VideoView, useVideoPlayer } from 'expo-video';
@@ -18,6 +18,7 @@ import { StoryCreatorModal } from './StoryCreatorModal';
 import { HighlightPickerModal, MentionModal, StoryMoreModal, StorySettingsModal } from './MyStoryModals';
 import { StoryActivityModal } from './StoryActivityModal';
 import { StoryStickerOverlay } from './StoryStickers';
+import { sendNotification } from './notify';
 
 const EMOJIS = ['😂', '😮', '😍', '😢', '👏', '🔥'];
 
@@ -51,13 +52,12 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
   const meData = me || allUsers.find((u) => u.id === uid);
   const owner = allUsers.find((u) => u.id === story?.uid);
   const isOwn = story?.uid === uid;
-  const origMuted = Boolean(story?.muteOriginalAudio);
   const musicData = story?.musicTrack || (Array.isArray(story?.stickers) ? story.stickers.find((st: any) => st.type === 'music')?.data : null);
 
   const player = useVideoPlayer('', (p) => {
     p.loop = false;
     p.timeUpdateEventInterval = 0.1;
-    p.muted = muted || origMuted;
+    p.muted = muted;
   });
 
   const musicPlayer = useAudioPlayer('');
@@ -76,14 +76,14 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
       player.replace(story.mediaUrl);
       player.loop = false;
       player.timeUpdateEventInterval = 0.1;
-      player.muted = muted || origMuted;
+      player.muted = muted;
       if (!paused) player.play();
     } catch {}
   }, [visible, story?.id, story?.mediaUrl, story?.mediaType]);
 
   useEffect(() => {
-    try { player.muted = muted || origMuted; } catch {}
-  }, [muted, origMuted, player]);
+    try { player.muted = muted; } catch {}
+  }, [muted, player]);
 
   const modalBlocked = paused || showMore || showActivity || showComments || showShare || showHL || showMention || showSettings || showNew;
 
@@ -126,7 +126,7 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
     return () => {
       try { musicPlayer.pause(); } catch {}
     };
-  }, [visible, story?.id, musicData?.streamUrl, musicData?.startSec, muted, modalBlocked]);
+  }, [visible, story?.id, musicData?.streamUrl, muted, modalBlocked]);
 
   useEffect(() => {
     if (!visible) return;
@@ -170,6 +170,7 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
   const replyPolicy = owner?.storySettings?.replies || 'Everyone';
   const canReply = replyPolicy === 'Everyone' || (replyPolicy === 'People you follow' && Array.isArray(owner?.following) && owner.following.includes(uid));
   const ownerMuted = Array.isArray(meData?.mutedStories) && meData.mutedStories.includes(story.uid);
+
   const sendDmReply = async (txt: string, isEmoji = false) => {
     if (!txt.trim() || !uid || !canReply) return;
     if (isEmoji) {
@@ -185,11 +186,16 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
       mediaType: story.mediaType === 'video' ? 'video' : 'image', storyId: story.id, read: false, createdAt: serverTimestamp(),
     });
     if (story.uid !== uid) {
-      await addDoc(collection(db, 'notifications'), {
-        toUid: story.uid, fromUid: uid, fromUsername: meData?.username || 'user',
-        type: isEmoji ? 'reaction' : 'reply', storyId: story.id,
+      await sendNotification({
+        toUid: story.uid,
+        fromUid: uid,
+        fromUsername: meData?.username || 'user',
+        fromAvatar: meData?.photoUrl || meData?.avatar || '',
+        type: isEmoji ? 'story_reaction' : 'story_reply',
+        storyId: story.id,
+        mediaUrl: story.mediaUrl || '',
         message: isEmoji ? `reacted ${txt} to your story` : `replied to your story: ${txt}`,
-        read: false, createdAt: serverTimestamp(),
+        targetUser: owner,
       }).catch(() => {});
     }
     setReply('');
@@ -306,7 +312,26 @@ export function StoryViewerModal({ visible, onClose, stories, initialIndex = 0, 
                 <View style={s.emoRow}>{EMOJIS.map((e) => <TouchableOpacity key={e} onPress={() => sendDmReply(e, true)}><Text style={{ fontSize: 24 }}>{e}</Text></TouchableOpacity>)}</View>
                 <View style={s.othBar}>
                   <TextInput value={reply} onChangeText={setReply} onSubmitEditing={() => sendDmReply(reply)} placeholder="Send message" placeholderTextColor="#E5E7EB" style={s.msgInp} />
-                  <TouchableOpacity onPress={() => updateDoc(doc(db, 'stories', story.id), { likes: liked ? arrayRemove(uid) : arrayUnion(uid) })}><Ionicons name={liked ? 'heart' : 'heart-outline'} size={26} color={liked ? '#EF4444' : '#fff'} /></TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={async () => {
+                      await updateDoc(doc(db, 'stories', story.id), { likes: liked ? arrayRemove(uid) : arrayUnion(uid) });
+                      if (!liked && story.uid !== uid) {
+                        sendNotification({
+                          toUid: story.uid,
+                          fromUid: uid,
+                          fromUsername: meData?.username || 'user',
+                          fromAvatar: meData?.photoUrl || meData?.avatar || '',
+                          type: 'story_like',
+                          storyId: story.id,
+                          mediaUrl: story.mediaUrl || '',
+                          message: 'liked your story.',
+                          targetUser: owner,
+                        }).catch(() => {});
+                      }
+                    }}
+                  >
+                    <Ionicons name={liked ? 'heart' : 'heart-outline'} size={26} color={liked ? '#EF4444' : '#fff'} />
+                  </TouchableOpacity>
                   <TouchableOpacity onPress={() => setShowComments(true)}><Ionicons name="chatbubble-outline" size={24} color="#fff" /></TouchableOpacity>
                   <TouchableOpacity onPress={() => setShowShare(true)}><Ionicons name="paper-plane-outline" size={24} color="#fff" /></TouchableOpacity>
                 </View>
