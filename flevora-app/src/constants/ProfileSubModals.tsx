@@ -6,7 +6,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
-import { doc, updateDoc } from 'firebase/firestore';
+import { arrayRemove, doc, updateDoc } from 'firebase/firestore';
 import { db } from '../config';
 import { useTheme, BRAND, BRAND_TEXT } from './theme';
 import {
@@ -213,6 +213,16 @@ export function FollowListModal({
 
   const hasMore = cleanIds.length > pageLimit;
 
+  const cleanUnavailableIds = async () => {
+    if (!isOwner || (mode !== 'following' && mode !== 'followers')) return;
+    const loadedSet = new Set(users.map((u) => u.id));
+    const missing = cleanIds.filter((id) => !loadedSet.has(id));
+    if (!missing.length) return;
+    await updateDoc(doc(db, 'users', myUid), {
+      [mode]: arrayRemove(...missing),
+    }).catch(() => {});
+  };
+
   return (
     <Modal visible={!!mode} animationType="slide" onRequestClose={onClose}>
       <View style={[styles.wrap, { backgroundColor: c.background }]}>
@@ -254,9 +264,20 @@ export function FollowListModal({
             }}
             onEndReachedThreshold={0.4}
             ListEmptyComponent={
-              <Text style={{ color: c.muted, textAlign: 'center', marginTop: 40 }}>
-                {q.trim() ? `No ${mode} match "${q.trim()}".` : `No ${mode} yet.`}
-              </Text>
+              <View style={{ alignItems: 'center', marginTop: 40, paddingHorizontal: 24 }}>
+                <Text style={{ color: c.muted, textAlign: 'center' }}>
+                  {q.trim()
+                    ? `No ${mode} match "${q.trim()}".`
+                    : cleanIds.length > 0
+                      ? 'This account is unavailable or deleted.'
+                      : `No ${mode} yet.`}
+                </Text>
+                {!q.trim() && cleanIds.length > 0 && isOwner && (mode === 'following' || mode === 'followers') && (
+                  <TouchableOpacity onPress={cleanUnavailableIds} style={[styles.smBtn, { backgroundColor: c.input, marginTop: 12 }]}>
+                    <Text style={{ color: c.text, fontWeight: '700', fontSize: 12 }}>Clean up unavailable</Text>
+                  </TouchableOpacity>
+                )}
+              </View>
             }
             renderItem={({ item }) => {
               const iFollow = Array.isArray(me?.following) && me.following.includes(item.id);
@@ -308,8 +329,7 @@ export function FollowListModal({
             }}
           />
         )}
-
-        <FlevoraConfirmSheet
+                <FlevoraConfirmSheet
           visible={!!removeTarget}
           title={`Remove @${removeTarget?.username}?`}
           message="They will no longer follow you or see your private posts."
