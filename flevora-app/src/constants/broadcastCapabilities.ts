@@ -1,10 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
-  doc, getDoc, updateDoc, addDoc, collection,
+  doc, getDoc, updateDoc,
   arrayUnion, arrayRemove, increment, serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../config';
 import type { Lang } from './i18n';
+import { sendNotification } from './notify';
 
 export const BC_CLOUD_NAME = 'faqfo0lu';
 export const BC_UPLOAD_PRESET = 'flevora_upload';
@@ -225,11 +226,14 @@ export async function notifyChannelMembers(ch: any, actorUid: string, actorName:
   const targets = members.filter((id) => id !== actorUid).slice(0, 25);
   await Promise.all(
     targets.map((toUid) =>
-      addDoc(collection(db, 'notifications'), {
-        toUid, fromUid: actorUid, fromUsername: actorName || 'creator',
-        type: 'channel', channelId: ch.id,
+      sendNotification({
+        toUid,
+        fromUid: actorUid,
+        fromUsername: actorName || 'creator',
+        type: 'channel',
+        channelId: ch.id,
         message: `posted in ${ch.name}: ${text.slice(0, 60)}`,
-        read: false, createdAt: serverTimestamp(),
+        skipPush: true,
       }).catch(() => {})
     )
   );
