@@ -1,11 +1,11 @@
 import { Alert } from 'react-native';
 import {
   collection, doc, query, where, orderBy, limit, startAfter, getDocs, getDoc,
-  updateDoc, setDoc, arrayUnion, arrayRemove, deleteField, serverTimestamp,
+  updateDoc, arrayUnion, arrayRemove, deleteField,
   QueryDocumentSnapshot, DocumentData,
 } from 'firebase/firestore';
 import { db } from '../config';
-import { sendPush } from './push';
+import { sendNotification } from './notify';
 import { fetchUsersByIds } from './profileHelpers';
 
 const inFlight = new Set<string>();
@@ -62,26 +62,18 @@ export async function toggleRepost({
     if (nextReposted && post.uid && post.uid !== myUid) {
       const targetSnap = owner ? null : await getDoc(doc(db, 'users', post.uid)).catch(() => null);
       const tData = owner || targetSnap?.data();
-      const blocked = Array.isArray(tData?.blockedUsers) && tData.blockedUsers.includes(myUid);
-      const paused = typeof tData?.notifPausedUntil === 'number' && tData.notifPausedUntil > Date.now();
-      if (!blocked && !paused) {
-        const isReel = post.mediaType === 'video';
-        await setDoc(doc(db, 'notifications', `repost_${post.id}_${myUid}`), {
-          toUid: post.uid,
-          fromUid: myUid,
-          fromUsername: me?.username || 'user',
-          fromAvatar: me?.avatar || me?.photoUrl || '',
-          type: 'repost',
-          postId: post.id,
-          mediaType: post.mediaType || 'image',
-          message: cleanThought ? `reposted: "${cleanThought}"` : `reposted your ${isReel ? 'reel' : 'post'}.`,
-          read: false,
-          createdAt: serverTimestamp(),
-        }, { merge: true }).catch(() => {});
-
-        const token = tData?.pushToken || tData?.expoPushToken;
-        if (token) sendPush(token, 'Flevora', `@${me?.username || 'Someone'} reposted your ${isReel ? 'reel' : 'post'}.`);
-      }
+      const isReel = post.mediaType === 'video';
+      await sendNotification({
+        toUid: post.uid,
+        fromUid: myUid,
+        fromUsername: me?.username || 'user',
+        fromAvatar: me?.avatar || me?.photoUrl || '',
+        type: 'repost',
+        postId: post.id,
+        mediaType: post.mediaType || 'image',
+        message: cleanThought ? `reposted: "${cleanThought}"` : `reposted your ${isReel ? 'reel' : 'post'}.`,
+        targetUser: tData,
+      }).catch(() => {});
     }
     return nextReposted;
   } catch {
