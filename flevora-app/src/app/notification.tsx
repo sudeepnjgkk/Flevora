@@ -1,14 +1,15 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, FlatList, TouchableOpacity, ScrollView, StyleSheet, Alert } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import {
   collection, query, where, onSnapshot, doc, getDoc, updateDoc,
-  arrayUnion, arrayRemove, addDoc, serverTimestamp,
+  arrayUnion, arrayRemove,
 } from 'firebase/firestore';
 import { auth, db } from '../config';
 import { useTheme, BRAND, BRAND_TEXT } from '../constants/theme';
 import { ScheduledContentModal } from '../constants/ScheduledContentModal';
+import { respondFollowRequest } from '../constants/profileHelpers';
 
 const FILTERS = ['All', 'Follows', 'Comments', 'Likes'] as const;
 
@@ -26,6 +27,7 @@ export default function NotificationScreen() {
   const { c } = useTheme();
   const [items, setItems] = useState<any[]>([]);
   const [reqUsers, setReqUsers] = useState<any[]>([]);
+  const [pendingReqIds, setPendingReqIds] = useState<string[]>([]);
   const [filter, setFilter] = useState<typeof FILTERS[number]>('All');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [schedModalOpen, setSchedModalOpen] = useState(false);
@@ -39,7 +41,8 @@ export default function NotificationScreen() {
       setItems(list);
     }, () => {});
     const u2 = onSnapshot(doc(db, 'users', uid), async (s) => {
-      const reqs: string[] = s.data()?.followRequests || [];
+      const reqs: string[] = Array.isArray(s.data()?.followRequests) ? s.data()?.followRequests : [];
+      setPendingReqIds(reqs);
       const loaded = await Promise.all(reqs.map(async (rid) => {
         const rs = await getDoc(doc(db, 'users', rid));
         return rs.exists() ? { id: rid, ...rs.data() } : null;
@@ -49,16 +52,34 @@ export default function NotificationScreen() {
     return () => { u1(); u2(); };
   }, [uid]);
 
-  const acceptReq = async (reqUid: string) => {
-    await updateDoc(doc(db, 'users', uid), { followers: arrayUnion(reqUid), followRequests: arrayRemove(reqUid) });
-    const me = await getDoc(doc(db, 'users', uid));
-    await addDoc(collection(db, 'notifications'), {
-      toUid: reqUid, fromUid: uid, fromUsername: me.data()?.username || 'user',
-      type: 'follow', message: 'accepted your follow request.', read: false, createdAt: serverTimestamp(),
-    });
+  const acceptReq = async (reqUid: string, notifId?: string) => {
+    if (!uid || !reqUid || busyId) return;
+    setBusyId(notifId || reqUid);
+    try {
+      await respondFollowRequest(uid, reqUid, true);
+      const matching = items.filter((n) => n.type === 'follow_request' && n.fromUid === reqUid);
+      await Promise.all(matching.map((n) => updateDoc(doc(db, 'notifications', n.id), { actionStatus: 'accepted', read: true }).catch(() => {})));
+    } catch {
+      Alert.alert('Error', 'Could not accept follow request.');
+    } finally {
+      setBusyId(null);
+    }
   };
 
-  const rejectReq = (reqUid: string) => updateDoc(doc(db, 'users', uid), { followRequests: arrayRemove(reqUid) });
+  const rejectReq = async (reqUid: string, notifId?: string) => {
+    if (!uid || !reqUid || busyId) return;
+    setBusyId(notifId || reqUid);
+    try {
+      await respondFollowRequest(uid, reqUid, false);
+      const matching = items.filter((n) => n.type === 'follow_request' && n.fromUid === reqUid);
+      await Promise.all(matching.map((n) => updateDoc(doc(db, 'notifications', n.id), { actionStatus: 'declined', read: true }).catch(() => {})));
+    } catch {
+      Alert.alert('Error', 'Could not decline follow request.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
   const markRead = (id: string) => updateDoc(doc(db, 'notifications', id), { read: true }).catch(() => {});
 
   const respondCollab = async (item: any, accept: boolean) => {
@@ -94,12 +115,19 @@ export default function NotificationScreen() {
     if (item.fromUid) router.push(`/user/${item.fromUid}` as any);
   };
 
-  const visible = items.filter((i) => {
-    if (filter === 'Follows') return i.type?.includes('follow');
-    if (filter === 'Comments') return i.type === 'comment' || i.type === 'mention' || i.type === 'reply';
-    if (filter === 'Likes') return i.type === 'like';
-    return true;
-  });
+  const visible = useMemo(() => {
+    const seenFollowReqFrom = new Set<string>();
+    return items.filter((i) => {
+      if (i.type === 'follow_request' && i.fromUid) {
+        if (seenFollowReqFrom.has(i.fromUid)) return false;
+        seenFollowReqFrom.add(i.fromUid);
+      }
+      if (filter === 'Follows') return i.type?.includes('follow');
+      if (filter === 'Comments') return i.type === 'comment' || i.type === 'mention' || i.type === 'reply';
+      if (filter === 'Likes') return i.type === 'like';
+      return true;
+    });
+  }, [items, filter]);
 
   return (
     <View style={[styles.container, { backgroundColor: c.background }]}>
@@ -126,9 +154,15 @@ export default function NotificationScreen() {
             <Text style={{ color: c.muted, fontWeight: '700', fontSize: 13, marginBottom: 8 }}>Follow Requests ({reqUsers.length})</Text>
             {reqUsers.map((u) => (
               <View key={u.id} style={styles.reqRow}>
-                <Text style={{ color: c.text, fontWeight: '700', flex: 1 }}>@{u.username}</Text>
-                <TouchableOpacity style={styles.accBtn} onPress={() => acceptReq(u.id)}><Text style={{ color: BRAND_TEXT, fontWeight: '700', fontSize: 12 }}>Accept</Text></TouchableOpacity>
-                <TouchableOpacity style={[styles.rejBtn, { backgroundColor: c.input }]} onPress={() => rejectReq(u.id)}><Text style={{ color: c.text, fontSize: 12 }}>Reject</Text></TouchableOpacity>
+                <TouchableOpacity style={{ flex: 1 }} onPress={() => router.push(`/user/${u.id}` as any)}>
+                  <Text style={{ color: c.text, fontWeight: '700' }}>@{u.username}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity disabled={!!busyId} style={styles.accBtn} onPress={() => acceptReq(u.id)}>
+                  <Text style={{ color: BRAND_TEXT, fontWeight: '700', fontSize: 12 }}>Confirm</Text>
+                </TouchableOpacity>
+                <TouchableOpacity disabled={!!busyId} style={[styles.rejBtn, { backgroundColor: c.input }]} onPress={() => rejectReq(u.id)}>
+                  <Text style={{ color: c.text, fontSize: 12 }}>Delete</Text>
+                </TouchableOpacity>
               </View>
             ))}
           </View>
@@ -137,6 +171,9 @@ export default function NotificationScreen() {
         renderItem={({ item }) => {
           const collabStatus = item.actionStatus || item.status;
           const isPendingCollab = item.type === 'collab_invite' && !!item.postId && collabStatus !== 'accepted' && collabStatus !== 'declined';
+          const isFollowReq = item.type === 'follow_request' && !!item.fromUid;
+          const isPendingFollowReq = isFollowReq && item.actionStatus !== 'accepted' && item.actionStatus !== 'declined' && (pendingReqIds.includes(item.fromUid) || !item.actionStatus);
+
           return (
             <TouchableOpacity
               style={[styles.row, { borderBottomColor: c.border, backgroundColor: item.read ? c.background : c.card }]}
@@ -160,6 +197,21 @@ export default function NotificationScreen() {
                   {item.message || 'interacted with you.'}{' '}
                   <Text style={{ color: c.muted, fontSize: 12 }}>{ago(item.createdAt)}</Text>
                 </Text>
+                {isPendingFollowReq && (
+                  <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
+                    <TouchableOpacity disabled={!!busyId} style={styles.accBtn} onPress={() => acceptReq(item.fromUid, item.id)}>
+                      <Text style={{ color: BRAND_TEXT, fontWeight: '700', fontSize: 12 }}>Confirm</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity disabled={!!busyId} style={[styles.rejBtn, { backgroundColor: c.input }]} onPress={() => rejectReq(item.fromUid, item.id)}>
+                      <Text style={{ color: c.text, fontSize: 12 }}>Delete</Text>
+                    </TouchableOpacity>
+                  </View>
+                )}
+                {isFollowReq && (item.actionStatus === 'accepted' || item.actionStatus === 'declined') && (
+                  <Text style={{ color: c.muted, fontSize: 12, marginTop: 4, textTransform: 'capitalize' }}>
+                    Follow request {item.actionStatus}
+                  </Text>
+                )}
                 {isPendingCollab && (
                   <View style={{ flexDirection: 'row', gap: 8, marginTop: 8 }}>
                     <TouchableOpacity disabled={busyId === item.id} style={styles.accBtn} onPress={() => respondCollab(item, true)}>
