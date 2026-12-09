@@ -17,6 +17,7 @@ import {
   uploadStoryMediaToCloudinary, validateStoryAsset,
 } from './storiesCapabilities';
 import { StickerPickerModal, StickerType, StoryStickerItem, StoryStickerOverlay } from './StoryStickers';
+import { sendNotification } from './notify';
 
 const FILTERS = [
   { name: 'Normal', tint: 'transparent' },
@@ -215,7 +216,7 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
 
   useEffect(() => {
     const streamUrl = musicSticker?.data?.streamUrl || '';
-    if (!visible || mode === 'pick' || !streamUrl || stickerOpen) {
+    if (!visible || mode === 'pick' || !streamUrl || videoMuted || stickerOpen) {
       try { musicPlayer.pause(); } catch {}
       return;
     }
@@ -228,8 +229,9 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
     return () => {
       try { musicPlayer.pause(); } catch {}
     };
-  }, [visible, mode, musicSticker?.data?.streamUrl, musicSticker?.data?.startSec, stickerOpen]);
-    useEffect(() => {
+  }, [visible, mode, musicSticker?.data?.streamUrl, musicSticker?.data?.startSec, videoMuted, stickerOpen]);
+
+  useEffect(() => {
     if (!visible) return;
     detectStoriesCapabilities().then(setCaps);
     loadStoryDrafts(myUid).then(setDrafts);
@@ -274,7 +276,7 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
     try { musicPlayer.pause(); } catch {}
     try { previewPlayer.pause(); } catch {}
     setMode('pick'); setItems([]); setTextItems([]); setStickers([]); setStrokes([]);
-    setSelectedStickerId(null); setVideoMuted(false);
+    setSelectedStickerId(null);
     setTextStoryVal(''); setDraftTxt(''); setAskTxt(false); setDrawMode(false); setUploadError(''); setPct(0);
     setStickerTab(null);
   };
@@ -328,8 +330,7 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
       { text: L.discard, style: 'destructive', onPress: () => { resetAll(); onClose(); } },
     ]);
   };
-
-  const publish = async (audience: 'Everyone' | 'Close Friends') => {
+    const publish = async (audience: 'Everyone' | 'Close Friends') => {
     if (!myUid || busy) return;
     setLastAudience(audience);
     setBusy(true); setUploadError(''); setPct(0);
@@ -354,7 +355,6 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
           textStory: mode === 'text' ? textStoryVal.trim() : '',
           textOverlay: textItems[0]?.text || '',
           textItems, stickers, filter: FILTERS[fxIdx].name,
-          muteOriginalAudio: videoMuted,
           musicTrack: attachedMusic,
           audience, closeFriendsOnly: cfOnly, allowedUids,
           mentions: mentionIds, viewers: [], viewerNames: [], likes: [], comments: [], reactions: [],
@@ -362,10 +362,15 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
         });
         for (const tid of mentionIds) {
           if (tid && tid !== myUid) {
-            await addDoc(collection(db, 'notifications'), {
-              toUid: tid, fromUid: myUid, fromUsername: u.username || 'user',
-              type: 'mention', storyId: docRef.id, message: 'mentioned you in their story.',
-              read: false, createdAt: serverTimestamp(),
+            await sendNotification({
+              toUid: tid,
+              fromUid: myUid,
+              fromUsername: u.username || 'user',
+              fromAvatar: u.photoUrl || u.avatar || '',
+              type: 'mention',
+              storyId: docRef.id,
+              mediaUrl,
+              message: 'mentioned you in their story.',
             }).catch(() => {});
           }
         }
@@ -620,8 +625,8 @@ export function StoryCreatorModal({ visible, onClose, uid, user, me, initialAddY
             ) : (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8, paddingHorizontal: 12, marginBottom: 10 }}>
                 <TouchableOpacity onPress={() => setFitMode((f) => (f === 'cover' ? 'contain' : 'cover'))} style={s.fChip}><Text style={{ color: '#fff', fontSize: 12 }}>Fit: {fitMode}</Text></TouchableOpacity>
-                {curItem?.type === 'video' && (
-                  <TouchableOpacity onPress={() => setVideoMuted((m) => !m)} style={[s.fChip, videoMuted && { borderColor: BRAND }]}><Text style={{ color: '#fff', fontSize: 12 }}>{videoMuted ? 'Video Muted' : 'Video Sound'}</Text></TouchableOpacity>
+                {(curItem?.type === 'video' || !!musicSticker) && (
+                  <TouchableOpacity onPress={() => setVideoMuted((m) => !m)} style={s.fChip}><Text style={{ color: '#fff', fontSize: 12 }}>{videoMuted ? 'Muted' : 'Sound On'}</Text></TouchableOpacity>
                 )}
                 {items.map((it, i) => (
                   <TouchableOpacity key={i} onPress={() => setActiveMediaIdx(i)} onLongPress={() => { if (items.length > 1) setItems((p) => p.filter((_, idx) => idx !== i)); }} style={[s.fChip, activeMediaIdx === i && { borderColor: BRAND }]}>
