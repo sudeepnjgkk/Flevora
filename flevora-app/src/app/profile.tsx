@@ -25,6 +25,7 @@ import { NoteModal, NoteDetailModal, canSeeNote } from '../constants/NoteModal';
 import { BroadcastRoomModal } from '../constants/BroadcastRoomModal';
 import { BroadcastChannelsHub } from '../constants/BroadcastChannelsHub';
 import { AccountSwitcherModal } from '../constants/AccountSwitcherModal';
+import { triggerDueScheduledPublish } from '../constants/scheduledContentSystem';
 import UploadScreen from './upload';
 
 const SCREEN_W = Dimensions.get('window').width;
@@ -79,10 +80,13 @@ export default function ProfileScreen() {
     if (!uid) return;
     setLoading(true);
     try {
+      await triggerDueScheduledPublish().catch(() => null);
       const pPage = await fetchUserPostsPage(uid, null, 18);
       setMyPosts(pPage.items);
       setPostsCursor(pPage.lastDoc);
       setPostsHasMore(pPage.hasMore);
+    } catch (e) {
+      console.warn('profile loadData error:', e);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -93,9 +97,9 @@ export default function ProfileScreen() {
 
   useEffect(() => {
     if (tab === 'saved' && Array.isArray(user?.savedPosts)) {
-      fetchPostsByIds(user.savedPosts).then(setSavedPosts);
+      fetchPostsByIds(user.savedPosts).then(setSavedPosts).catch(() => {});
     } else if (tab === 'tagged' && user?.username) {
-      fetchTaggedPostsPage(user.username.toLowerCase(), null, 18).then((r) => setTaggedPosts(r.items));
+      fetchTaggedPostsPage(user.username.toLowerCase(), null, 18).then((r) => setTaggedPosts(r.items)).catch(() => {});
     } else if (tab === 'reposts' && uid) {
       fetchUserRepostsPage(uid, null, 18).then((r) => setRepostPosts(r.items)).catch(() => {});
     }
@@ -193,11 +197,11 @@ export default function ProfileScreen() {
                 <TouchableOpacity style={styles.stat} hitSlop={8} onPress={() => setFollowMode('friends')}><Text style={[styles.statNum, { color: accentText }]}>{friendIds.length}</Text><Text style={{ color: c.muted, fontSize: 12 }}>Friends</Text></TouchableOpacity>
               </View>
             </View>
-                        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
               <Text style={[styles.fullName, { color: c.text, fontFamily: textFont }]}>{user?.fullName || ''}</Text>
               {user?.showPronouns !== false && !!user?.pronouns && <Text style={{ color: c.muted, fontSize: 12 }}>{user.pronouns}</Text>}
             </View>
-            {!!user?.category && user?.showCategoryOnProfile !== false && (
+                        {!!user?.category && user?.showCategoryOnProfile !== false && (
               <Text style={{ color: accentText, fontSize: 12, fontWeight: '700' }}>{user.category}</Text>
             )}
             {user?.showBio !== false && !!user?.bio && (
