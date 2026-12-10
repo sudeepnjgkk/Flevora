@@ -1,8 +1,8 @@
 import {
-  addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc, getDocs,
+  addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, getDocs,
   increment, limit, orderBy, query, serverTimestamp, setDoc, updateDoc, where,
 } from 'firebase/firestore';
-import { db } from '../config';
+import { auth, db } from '../config';
 import { StreamQuality } from './liveProvider';
 
 const CLOUD_NAME = 'faqfo0lu';
@@ -17,6 +17,27 @@ export const LIVE_CHAT_MAX_LEN = 220;
 export const LIVE_CHAT_COOLDOWN_MS = 1800;
 export const LIVE_REACTION_COOLDOWN_MS = 900;
 export const LIVE_PRESENCE_TTL_MS = 45_000;
+export const LIVE_HEARTBEAT_TTL_MS = 3 * 60_000;
+export const LIVE_LEGACY_MAX_AGE_MS = 2 * 60 * 60_000;
+
+export function isLiveSessionActive(live: any): boolean {
+  if (!live || live.status !== 'live' || live.endedAtMs) return false;
+  const now = Date.now();
+  if (typeof live.lastHeartbeatMs === 'number' && live.lastHeartbeatMs > 0) {
+    return now - live.lastHeartbeatMs <= LIVE_HEARTBEAT_TTL_MS;
+  }
+  if (typeof live.startedAtMs === 'number' && live.startedAtMs > 0) {
+    return now - live.startedAtMs <= LIVE_LEGACY_MAX_AGE_MS;
+  }
+  return false;
+}
+
+export async function sendLiveHeartbeat(liveId: string): Promise<void> {
+  if (!liveId) return;
+  await updateDoc(doc(db, 'live_sessions', liveId), {
+    lastHeartbeatMs: Date.now(),
+  }).catch(() => {});
+}
 
 export function checkLiveEligibility(user: any): { eligible: boolean; reason?: string } {
   if (!user) return { eligible: false, reason: 'User profile not loaded.' };
@@ -31,10 +52,10 @@ export function checkLiveEligibility(user: any): { eligible: boolean; reason?: s
 
 export function canUserAccessLive(live: any, hostUser: any, me: any, myUid: string): { allowed: boolean; reason?: string } {
   if (!live) return { allowed: false, reason: 'Live session not found.' };
-  if (live.hostUid === myUid) return { allowed: true };
-  if (live.status === 'ended' || live.status === 'expired') {
+  if (!isLiveSessionActive(live)) {
     return { allowed: false, reason: 'This Live has ended.' };
   }
+  if (live.hostUid === myUid) return { allowed: true };
   const removedUids: string[] = Array.isArray(live.removedUids) ? live.removedUids : [];
   if (removedUids.includes(myUid)) {
     return { allowed: false, reason: 'You were removed from this Live session.' };
@@ -96,6 +117,24 @@ export async function createLiveSession(params: {
   providerConnected: boolean;
   scheduleId?: string;
 }): Promise<string> {
+  try {
+    const prevSnap = await getDocs(
+      query(collection(db, 'live_sessions'), where('hostUid', '==', params.hostUid), where('status', '==', 'live'))
+    );
+    const nowClose = Date.now();
+    await Promise.all(
+      prevSnap.docs.map((d) =>
+        updateDoc(d.ref, {
+          status: 'ended' as LiveStatus,
+          endedAtMs: nowClose,
+          activeGuests: [],
+          viewerCount: 0,
+        }).catch(() => {})
+      )
+    );
+  } catch {}
+
+  const now = Date.now();
   const ref = await addDoc(collection(db, 'live_sessions'), {
     hostUid: params.hostUid,
     hostUsername: params.hostUsername,
@@ -132,7 +171,8 @@ export async function createLiveSession(params: {
     replayVisibility: 'private',
     scheduleId: params.scheduleId || '',
     createdAt: serverTimestamp(),
-    startedAtMs: Date.now(),
+    startedAtMs: now,
+    lastHeartbeatMs: now,
     endedAtMs: null,
     durationSec: 0,
   });
@@ -253,7 +293,8 @@ export async function sendLiveReaction(liveId: string, uid: string, emoji: LiveR
     reactionsCount: increment(1),
   }).catch(() => {});
   return true;
-  }
+}
+
 export async function pinLiveComment(liveId: string, msg: { id: string; text: string; username: string } | null) {
   await updateDoc(doc(db, 'live_sessions', liveId), {
     pinnedCommentId: msg ? msg.id : null,
@@ -445,7 +486,24 @@ export async function fetchActiveLives(maxCount = 20): Promise<any[]> {
   const snap = await getDocs(
     query(collection(db, 'live_sessions'), where('status', '==', 'live'), orderBy('startedAtMs', 'desc'), limit(maxCount))
   );
-  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const all = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const active: any[] = [];
+  const myUid = auth.currentUser?.uid || '';
+  const now = Date.now();
+
+  all.forEach((live: any) => {
+    if (isLiveSessionActive(live)) {
+      active.push(live);
+    } else if (myUid && live.hostUid === myUid) {
+      updateDoc(doc(db, 'live_sessions', live.id), {
+        status: 'expired' as LiveStatus,
+        endedAtMs: now,
+        activeGuests: [],
+        viewerCount: 0,
+      }).catch(() => {});
+    }
+  });
+  return active;
 }
 
 export async function fetchHostLiveHistory(hostUid: string, maxCount = 25): Promise<any[]> {
@@ -491,6 +549,7 @@ export function computeLiveAnalytics(sessions: any[]) {
     totalShares,
   };
 }
+
 export interface LiveQuestion {
   id: string;
   uid: string;
