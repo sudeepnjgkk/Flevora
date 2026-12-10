@@ -1,6 +1,6 @@
 import React, { useRef, useState } from 'react';
 import {
-  View, Text, ScrollView, Dimensions, StyleSheet, Animated, Alert,
+  View, Text, ScrollView, Dimensions, StyleSheet, Animated, Alert, TouchableOpacity,
 } from 'react-native';
 import { collection, getDocs, limit, query, where } from 'firebase/firestore';
 import { db } from '../config';
@@ -58,8 +58,11 @@ export function RichCaption({
 }) {
   const { c, isDark } = useTheme();
   const navLockRef = useRef(false);
+  const [expanded, setExpanded] = useState(false);
   const tokens = tokenizeCaption(caption);
   const linkColor = isDark ? BRAND : (c.accentText || '#2563EB');
+  const rawStr = typeof caption === 'string' ? caption : String(caption || '');
+  const isLong = rawStr.length > 85 || rawStr.includes('\n');
 
   const handleMentionPress = async (username: string) => {
     if (navLockRef.current) return;
@@ -102,38 +105,47 @@ export function RichCaption({
   };
 
   return (
-    <Text style={{ color: c.text, marginTop: 3, lineHeight: 19 }}>
-      <Text style={{ fontWeight: '700' }}>@{authorUsername} </Text>
-      {tokens.map((tk, idx) => {
-        if (tk.type === 'mention') {
-          return (
-            <Text
-              key={`m_${idx}`}
-              accessibilityRole="link"
-              accessibilityLabel={`Open profile ${tk.value}`}
-              style={{ color: linkColor, fontWeight: '700' }}
-              onPress={() => handleMentionPress(tk.username)}
-            >
-              {tk.value}
-            </Text>
-          );
-        }
-        if (tk.type === 'hashtag') {
-          return (
-            <Text
-              key={`h_${idx}`}
-              accessibilityRole="link"
-              accessibilityLabel={`Explore hashtag ${tk.value}`}
-              style={{ color: linkColor, fontWeight: '700' }}
-              onPress={() => handleTagPress(tk.tag)}
-            >
-              {tk.value}
-            </Text>
-          );
-        }
-        return <Text key={`t_${idx}`}>{tk.value}</Text>;
-      })}
-    </Text>
+    <View style={{ marginTop: 3 }}>
+      <Text style={{ color: c.text, lineHeight: 19 }} numberOfLines={expanded ? undefined : 2}>
+        <Text style={{ fontWeight: '700' }}>@{authorUsername} </Text>
+        {tokens.map((tk, idx) => {
+          if (tk.type === 'mention') {
+            return (
+              <Text
+                key={`m_${idx}`}
+                accessibilityRole="link"
+                accessibilityLabel={`Open profile ${tk.value}`}
+                style={{ color: linkColor, fontWeight: '700' }}
+                onPress={() => handleMentionPress(tk.username)}
+              >
+                {tk.value}
+              </Text>
+            );
+          }
+          if (tk.type === 'hashtag') {
+            return (
+              <Text
+                key={`h_${idx}`}
+                accessibilityRole="link"
+                accessibilityLabel={`Explore hashtag ${tk.value}`}
+                style={{ color: linkColor, fontWeight: '700' }}
+                onPress={() => handleTagPress(tk.tag)}
+              >
+                {tk.value}
+              </Text>
+            );
+          }
+          return <Text key={`t_${idx}`}>{tk.value}</Text>;
+        })}
+      </Text>
+      {isLong && (
+        <TouchableOpacity onPress={() => setExpanded((v) => !v)} hitSlop={6} style={{ alignSelf: 'flex-start', marginTop: 2 }}>
+          <Text style={{ color: c.muted, fontSize: 12, fontWeight: '700' }}>
+            {expanded ? 'less' : '... more'}
+          </Text>
+        </TouchableOpacity>
+      )}
+    </View>
   );
 }
 
