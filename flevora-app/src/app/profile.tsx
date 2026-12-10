@@ -30,6 +30,12 @@ import UploadScreen from './upload';
 
 const SCREEN_W = Dimensions.get('window').width;
 
+const formatViewCount = (n: number) => {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  return String(Math.max(0, Math.floor(n)));
+};
+
 export default function ProfileScreen() {
   const router = useRouter();
   const { c, isDark } = useTheme();
@@ -201,7 +207,7 @@ export default function ProfileScreen() {
               <Text style={[styles.fullName, { color: c.text, fontFamily: textFont }]}>{user?.fullName || ''}</Text>
               {user?.showPronouns !== false && !!user?.pronouns && <Text style={{ color: c.muted, fontSize: 12 }}>{user.pronouns}</Text>}
             </View>
-                        {!!user?.category && user?.showCategoryOnProfile !== false && (
+            {!!user?.category && user?.showCategoryOnProfile !== false && (
               <Text style={{ color: accentText, fontSize: 12, fontWeight: '700' }}>{user.category}</Text>
             )}
             {user?.showBio !== false && !!user?.bio && (
@@ -316,6 +322,12 @@ export default function ProfileScreen() {
             {item._isPinned && <Ionicons name="pin" size={15} color={accent} style={{ position: 'absolute', top: 6, left: 6 }} />}
             {item.mediaType === 'video' && <Ionicons name="play" size={16} color="#fff" style={styles.badge} />}
             {Array.isArray(item.media) && item.media.length > 1 && <Ionicons name="copy" size={14} color="#fff" style={styles.badge} />}
+            {(tab === 'posts' || tab === 'reels') && (tab === 'reels' || item.mediaType === 'video' || (typeof item.views === 'number' && item.views > 0)) && (
+              <View style={styles.viewsBadge}>
+                <Ionicons name="eye-outline" size={13} color="#fff" />
+                <Text style={styles.viewsTxt}>{formatViewCount(Number(item.views || 0))}</Text>
+              </View>
+            )}
           </TouchableOpacity>
         )}
       />
@@ -419,4 +431,6 @@ const styles = StyleSheet.create({
   tabBtn: { flex: 1, alignItems: 'center', paddingVertical: 10 },
   colBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', padding: 11, borderRadius: 10, marginVertical: 8 },
   badge: { position: 'absolute', top: 6, right: 6 },
+  viewsBadge: { position: 'absolute', bottom: 6, left: 6, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(0,0,0,0.45)', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 8 },
+  viewsTxt: { color: '#fff', fontSize: 11, fontWeight: '700' },
 });
