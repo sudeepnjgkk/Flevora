@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, TextInput, FlatList, TouchableOpacity, StyleSheet, Image,
-  ActivityIndicator, RefreshControl, Keyboard, ScrollView,
+  ActivityIndicator, RefreshControl, Keyboard, ScrollView, BackHandler,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -21,6 +21,7 @@ import { canViewChannel, getChannelRole, joinChannelIdempotent } from '../consta
 import { BroadcastRoomModal } from '../constants/BroadcastRoomModal';
 import { BroadcastChannelsHub } from '../constants/BroadcastChannelsHub';
 import { LiveDiscoveryModal } from '../constants/LiveDiscoveryModal';
+import { useTabFocused } from '../constants/CustomTabBar';
 
 const EXPLORE_STRINGS: Record<string, Record<string, string>> = {
   en: {
@@ -48,6 +49,8 @@ export default function ExploreScreen() {
   const params = useLocalSearchParams<{ q?: string }>();
   const { c } = useTheme();
   const myUid = auth.currentUser?.uid || '';
+  const tabFocused = useTabFocused(3);
+  const isExploreFocused = tabFocused === null ? true : tabFocused === 3;
 
   const [me, setMe] = useState<any>(null);
   const [feedTab, setFeedTab] = useState<ExploreFeedTab>('for_you');
@@ -105,17 +108,42 @@ export default function ExploreScreen() {
     return onSnapshot(doc(db, 'users', myUid), (s) => { if (s.exists()) setMe({ id: s.id, ...s.data() }); });
   }, [myUid]);
 
+  useEffect(() => {
+    if (!isExploreFocused) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (drillMode) {
+        setDrillMode(null);
+        return true;
+      }
+      if (submittedQuery || isFocused) {
+        setIsFocused(false);
+        setQueryText('');
+        setSubmittedQuery('');
+        setSearchError(null);
+        Keyboard.dismiss();
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [isExploreFocused, drillMode, submittedQuery, isFocused]);
+
   const loadInitialExplore = useCallback(async (tabOverride?: ExploreFeedTab) => {
     const useTab = tabOverride || feedTab;
     setExploreLoading(true);
     setExploreError(null);
     try {
-      const [chSnap, backendFeed, creatorsRes] = await Promise.all([
+      const [chRes, backendRes, creatorsSettled] = await Promise.allSettled([
         getDocs(query(collection(db, 'channels'), where('visibility', '==', 'public'), limit(30))),
-        fetchExploreBackendFeed(useTab, '', null, 18).catch(() => null),
-        fetchSuggestedCreatorsBackend(12).catch(() => null),
+        fetchExploreBackendFeed(useTab, '', null, 18),
+        fetchSuggestedCreatorsBackend(12),
       ]);
-      setPublicChannels(chSnap.docs.map((d) => ({ id: d.id, ...d.data() })));
+
+      if (chRes.status === 'fulfilled' && chRes.value) {
+        setPublicChannels(chRes.value.docs.map((d) => ({ id: d.id, ...d.data() })));
+      }
+      const backendFeed = backendRes.status === 'fulfilled' ? backendRes.value : null;
+      const creatorsRes = creatorsSettled.status === 'fulfilled' ? creatorsSettled.value : null;
 
       if (backendFeed?.ok && Array.isArray(backendFeed.items)) {
         const uMap: Record<string, any> = {};
@@ -129,17 +157,23 @@ export default function ExploreScreen() {
         setBackendTags(Array.isArray(backendFeed.trendingTags) ? backendFeed.trendingTags : []);
         if (Array.isArray(creatorsRes?.creators)) setBackendCreators(creatorsRes.creators);
       } else {
-        const [page, users] = await Promise.all([
+        const [pageRes, usersRes] = await Promise.allSettled([
           useTab === 'reels' ? fetchReelsPage(null, 18) : fetchExplorePostsPage(null, 18),
           searchAccounts('', 30),
         ]);
+        const users = usersRes.status === 'fulfilled' ? usersRes.value : [];
         const uMap: Record<string, any> = {};
         users.forEach((u) => { uMap[u.id] = u; });
         setUserCache((prev) => ({ ...prev, ...uMap }));
-        setExplorePosts(page.items);
-        setExploreCursor(page.lastDoc);
-        setBackendCursor(null);
-        setExploreHasMore(page.hasMore);
+
+        if (pageRes.status === 'fulfilled') {
+          setExplorePosts(pageRes.value.items);
+          setExploreCursor(pageRes.value.lastDoc);
+          setBackendCursor(null);
+          setExploreHasMore(pageRes.value.hasMore);
+        } else if (users.length === 0) {
+          setExploreError('Could not load Explore right now. Check your connection.');
+        }
       }
     } catch {
       setExploreError('Could not load Explore right now. Check your connection.');
@@ -191,6 +225,7 @@ export default function ExploreScreen() {
     }, 300);
     return () => clearTimeout(timer);
   }, [queryText, submittedQuery, me, myUid]);
+
   const runSubmitSearch = async (rawTerm: string) => {
     const clean = rawTerm.trim();
     if (!clean) return;
@@ -214,13 +249,25 @@ export default function ExploreScreen() {
         setSearchPlacesRes(apiRes.places || []);
       } else {
         setSearchPostsRes(null); setSearchTagsRes(null); setSearchPlacesRes(null);
-        const [users, reelsPage] = await Promise.all([searchAccounts(clean, 25), fetchReelsPage(null, 24)]);
+        const [usersRes, reelsRes, postsRes] = await Promise.allSettled([
+          searchAccounts(clean, 25),
+          fetchReelsPage(null, 24),
+          explorePosts.length === 0 ? fetchExplorePostsPage(null, 24) : Promise.resolve(null),
+        ]);
         if (reqIdRef.current !== currentId) return;
+        const users = usersRes.status === 'fulfilled' ? usersRes.value : [];
+        const reelsItems = reelsRes.status === 'fulfilled' ? reelsRes.value.items : [];
+        if (postsRes.status === 'fulfilled' && postsRes.value?.items?.length) {
+          setExplorePosts((prev) => (prev.length > 0 ? prev : postsRes.value!.items));
+        }
         const uMap: Record<string, any> = {};
         users.forEach((u) => { uMap[u.id] = u; });
         setUserCache((prev) => ({ ...prev, ...uMap }));
         setSearchUsers(users);
-        setSearchReels(reelsPage.items);
+        setSearchReels(reelsItems);
+        if (usersRes.status === 'rejected' && reelsRes.status === 'rejected') {
+          setSearchError('Search failed. Please try again.');
+        }
       }
     } catch {
       if (reqIdRef.current === currentId) setSearchError('Search failed. Please try again.');
@@ -365,7 +412,7 @@ export default function ExploreScreen() {
             <View style={{ paddingTop: 6 }}>
               <TouchableOpacity style={styles.sugRow} onPress={() => runSubmitSearch(queryText)}><View style={styles.sugLeft}><Ionicons name="search" size={18} color={BRAND} /><Text style={{ color: BRAND, fontWeight: '700', fontSize: 14 }}>Search "{queryText.trim()}"</Text></View></TouchableOpacity>
               {suggestUsers.map((u) => (
-                <TouchableOpacity key={u.id} style={styles.sugRow} onPress={() => { saveSearchHistory(myUid, `@${u.username}`).then(setHistory); router.navigate(`/user/${u.id}` as any); }}>
+                <TouchableOpacity key={u.id} style={styles.sugRow} onPress={() => { saveSearchHistory(myUid, `@${u.username}`).then(setHistory); router.push(`/user/${u.id}` as any); }}>
                   <View style={styles.sugLeft}>
                     {(u.avatar || u.avatarUrl) ? <Image source={{ uri: u.avatar || u.avatarUrl }} style={styles.sugAv} /> : <View style={[styles.sugAv, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}><Text style={{ color: BRAND_TEXT, fontWeight: '700', fontSize: 12 }}>{(u.username || 'U')[0].toUpperCase()}</Text></View>}
                     <View><HighlightedText text={`@${u.username}`} query={queryText} style={{ color: c.text, fontWeight: '600', fontSize: 14 }} />{!!u.fullName && <HighlightedText text={u.fullName} query={queryText} style={{ color: c.muted, fontSize: 12 }} />}</View>
@@ -396,7 +443,7 @@ export default function ExploreScreen() {
               );
             }} />
           ) : activeTab === 'accounts' ? (
-            <FlatList data={matchedAccounts} keyExtractor={(u) => u.id} ListEmptyComponent={<Text style={[styles.emptyTxt, { color: c.muted }]}>No accounts found.</Text>} renderItem={({ item }) => <AccountRow user={item} me={me} myUid={myUid} onPressProfile={() => router.navigate(`/user/${item.id}` as any)} onToggleFollow={() => toggleFollowUser(item, me, myUid)} />} />
+            <FlatList data={matchedAccounts} keyExtractor={(u) => u.id} ListEmptyComponent={<Text style={[styles.emptyTxt, { color: c.muted }]}>No accounts found.</Text>} renderItem={({ item }) => <AccountRow user={item} me={me} myUid={myUid} onPressProfile={() => router.push(`/user/${item.id}` as any)} onToggleFollow={() => toggleFollowUser(item, me, myUid)} />} />
           ) : activeTab === 'posts' ? (
             <FlatList data={matchedPosts} numColumns={3} keyExtractor={(i) => i.id} ListEmptyComponent={<Text style={[styles.emptyTxt, { color: c.muted }]}>No posts found.</Text>} renderItem={({ item }) => <ExploreTile item={item} onPress={() => setSelectedPost(item)} />} />
           ) : activeTab === 'reels' ? (
@@ -413,7 +460,7 @@ export default function ExploreScreen() {
               ListHeaderComponent={matchedAccounts.length > 0 ? (
                 <View style={{ paddingBottom: 8 }}>
                   {matchedAccounts.slice(0, 3).map((u) => (
-                    <AccountRow key={u.id} user={u} me={me} myUid={myUid} onPressProfile={() => router.navigate(`/user/${u.id}` as any)} onToggleFollow={() => toggleFollowUser(u, me, myUid)} />
+                    <AccountRow key={u.id} user={u} me={me} myUid={myUid} onPressProfile={() => router.push(`/user/${u.id}` as any)} onToggleFollow={() => toggleFollowUser(u, me, myUid)} />
                   ))}
                 </View>
               ) : undefined}
@@ -459,7 +506,7 @@ export default function ExploreScreen() {
                       const isFol = Array.isArray(me?.following) && me.following.includes(u.id);
                       const av = u.avatar || u.avatarUrl || u.profilePic;
                       return (
-                        <TouchableOpacity key={u.id} style={[styles.creatorCard, { backgroundColor: c.card, borderColor: c.border }]} onPress={() => router.navigate(`/user/${u.id}` as any)}>
+                        <TouchableOpacity key={u.id} style={[styles.creatorCard, { backgroundColor: c.card, borderColor: c.border }]} onPress={() => router.push(`/user/${u.id}` as any)}>
                           <TouchableOpacity onPress={() => { setBackendCreators((p) => p.filter((x) => x.id !== u.id)); dismissCreatorBackend(u.id).catch(() => {}); }} style={styles.dismissBtn}><Ionicons name="close" size={14} color={c.muted} /></TouchableOpacity>
                           {av ? <Image source={{ uri: av }} style={styles.creatorAv} /> : <View style={[styles.creatorAv, { backgroundColor: BRAND, justifyContent: 'center', alignItems: 'center' }]}><Text style={{ color: BRAND_TEXT, fontWeight: '700' }}>{(u.username || 'U')[0].toUpperCase()}</Text></View>}
                           <Text style={{ color: c.text, fontWeight: '700', fontSize: 12 }} numberOfLines={1}>@{u.username}</Text>
