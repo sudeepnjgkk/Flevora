@@ -47,9 +47,33 @@ const formatSec = (sec: number) => {
   return `${m}:${r < 10 ? '0' : ''}${r}`;
 };
 
-function ReelItem({
+const ReelVideoSurface = React.memo(function ReelVideoSurface({
+  posterUri,
+  shouldMountPlayer,
+  player,
+  filterPreset,
+}: {
+  posterUri: string;
+  shouldMountPlayer: boolean;
+  player: any;
+  filterPreset: any;
+}) {
+  return (
+    <>
+      {!!posterUri && <Image source={{ uri: posterUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
+      {shouldMountPlayer && (
+        <VideoView player={player} style={StyleSheet.absoluteFill} surfaceType="textureView" nativeControls={false} contentFit="cover" />
+      )}
+      {!!filterPreset && filterPreset.opacity > 0 && (
+        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity }]} />
+      )}
+    </>
+  );
+});
+
+const ReelItem = React.memo(function ReelItem({
   item, reelHeight, active, isNext, focused, appActive, autoplayAllowed, preferLite, lowerQualityPreviews,
-  muted, onToggleMute, tapToPlayLabel, videoFailedLabel, retryLabel, me, owner, usersMap, autoScroll, onToggleAutoScroll, onNextReel,
+  muted, onToggleMute, tapToPlayLabel, videoFailedLabel, retryLabel, me, owner, getUsersMap, autoScroll, onToggleAutoScroll, onNextReel,
   onComment, onShare, onLikes, onRepostToast, onSaveSheet, onOpenMoreModal, onInterested,
   onHideCreator, onArchiveReel, onDeleteReel,
 }: any) {
@@ -94,14 +118,16 @@ function ReelItem({
   const likeBusyRef = useRef(false);
   const durationRef = useRef(duration);
   durationRef.current = duration;
+  const playbackRef = useRef({ active, focused, appActive, paused, autoplayAllowed, manualStarted, origMuted: false, muted });
 
   const origMuted = Boolean(item.muteOriginalAudio || item.mutedSlides?.[0]);
+  playbackRef.current = { active, focused, appActive, paused, autoplayAllowed, manualStarted, origMuted, muted };
   const songUrl = item.audioTrack?.streamUrl || '';
   const songStart = Number(item.audioTrack?.startSec || 0);
 
   const rawMediaUri = item.mediaUrl || (Array.isArray(item.media) ? item.media[0] : '') || '';
   const mediaUri = useMemo(() => getOptimizedVideoUrl(rawMediaUri, preferLite), [rawMediaUri, preferLite]);
-  const posterUri = useMemo(() => getVideoPosterUrl(item, lowerQualityPreviews), [item, lowerQualityPreviews]);
+  const posterUri = useMemo(() => getVideoPosterUrl(item, lowerQualityPreviews), [rawMediaUri, item.coverUrl, item.thumbnailUrl, lowerQualityPreviews]);
 
   const shouldMountPlayer = Boolean(
     mediaUri && focused && appActive && ((active && (autoplayAllowed || manualStarted)) || (isNext && autoplayAllowed))
@@ -233,7 +259,14 @@ function ReelItem({
       setVideoErr(status === 'error');
       if (status === 'readyToPlay') {
         if (player.duration && player.duration > 0) setDuration(player.duration);
-        trackVideoPreloadState(rawMediaUri, active ? 'playing' : 'ready');
+        const pb = playbackRef.current;
+        if (pb.focused && pb.appActive && pb.active && !pb.paused && (pb.autoplayAllowed || pb.manualStarted)) {
+          try {
+            player.muted = pb.origMuted ? true : pb.muted;
+            player.play();
+          } catch {}
+        }
+        trackVideoPreloadState(rawMediaUri, pb.active ? 'playing' : 'ready');
       } else if (status === 'error') {
         trackVideoPreloadState(rawMediaUri, 'failed');
         setHold2x(false);
@@ -271,9 +304,9 @@ function ReelItem({
   useEffect(() => { if (shouldMountPlayer && player) player.muted = (active && !origMuted) ? muted : true; }, [shouldMountPlayer, active, origMuted, muted, player]);
   useEffect(() => {
     if (!shouldMountPlayer || !autoScroll || !active || !focused || typeof player?.addListener !== 'function') return;
-    const sub = player.addListener('playToEnd', () => onNextReel?.());
+    const sub = player.addListener('playToEnd', () => onNextReel?.(item.id));
     return () => sub?.remove?.();
-  }, [shouldMountPlayer, autoScroll, active, focused, player]);
+  }, [shouldMountPlayer, autoScroll, active, focused, player, item.id]);
 
   useEffect(() => {
     if (!shouldMountPlayer || !player) return;
@@ -331,8 +364,7 @@ function ReelItem({
       likeBusyRef.current = false;
     }
   };
-
-  const toggleRepost = async () => {
+    const toggleRepost = async () => {
     if (!uid || screenLocked) return;
     if (item.allowRepost === false && !isOwner) return Alert.alert('Disabled', 'Reposting is turned off for this Reel.');
     const next = !reposted; setReposted(next); setRepostCount((c) => Math.max(0, c + (next ? 1 : -1)));
@@ -356,7 +388,8 @@ function ReelItem({
     const uname = rawUsername.trim().toLowerCase();
     if (!uname) return;
     try {
-      const cached = Object.values(usersMap || {}).find(
+      const usersMap = getUsersMap?.() || {};
+      const cached = Object.values(usersMap).find(
         (u: any) => String(u?.username || '').toLowerCase() === uname
       ) as any;
       if (cached?.id) {
@@ -409,18 +442,19 @@ function ReelItem({
       </View>
     );
   };
-    const shownRatio = isDragging ? dragRatio : progressRatio;
+
+  const shownRatio = isDragging ? dragRatio : progressRatio;
   const showTimeline = duration >= 30;
   const is2xActive = hold2x || locked2x;
+
   return (
     <View style={[s.reel, { height: reelHeight }]}>
-      {!!posterUri && <Image source={{ uri: posterUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
-      {shouldMountPlayer && (
-        <VideoView player={player} style={StyleSheet.absoluteFill} surfaceType="textureView" nativeControls={false} contentFit="cover" />
-      )}
-      {!!filterPreset && filterPreset.opacity > 0 && (
-        <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity }]} />
-      )}
+      <ReelVideoSurface
+        posterUri={posterUri}
+        shouldMountPlayer={shouldMountPlayer}
+        player={player}
+        filterPreset={filterPreset}
+      />
 
       <DoubleTapHeartOverlay
         onDoubleTap={() => {
@@ -528,7 +562,7 @@ function ReelItem({
               <Ionicons name="musical-notes" size={13} color="#fff" />
               <Text style={{ color: '#fff', fontSize: 12, fontWeight: '600' }} numberOfLines={1}>{audioMeta.title} • {audioMeta.artist}</Text>
             </TouchableOpacity>
-            <TouchableOpacity onPress={onComment} activeOpacity={0.8} style={s.addCommentBar}>
+            <TouchableOpacity onPress={() => onComment(item)} activeOpacity={0.8} style={s.addCommentBar}>
               <Text style={{ color: 'rgba(255,255,255,0.85)', fontSize: 13 }}>{item.commentsDisabled ? 'Comments disabled' : 'Add comment...'}</Text>
             </TouchableOpacity>
           </View>
@@ -536,14 +570,14 @@ function ReelItem({
           <View style={[s.rightCol, { bottom: showTimeline ? 36 : 14 }]}>
             <View style={s.actBtn}>
               <AnimatedLikeButton liked={liked} onPress={() => triggerLike(false)} size={30} inactiveColor="#fff" />
-              <TouchableOpacity onPress={onLikes} hitSlop={8}>
+              <TouchableOpacity onPress={() => onLikes(item)} hitSlop={8}>
                 <Text style={s.actTxt}>{item.hideLikeCount && !isOwner ? 'Likes' : (typeof formatLikeCount === 'function' ? formatLikeCount(likeCount) : String(likeCount))}</Text>
               </TouchableOpacity>
             </View>
-            <TouchableOpacity onPress={onComment} style={s.actBtn} hitSlop={8}><Ionicons name="chatbubble-outline" size={28} color="#fff" /><Text style={s.actTxt}>{item.commentsCount || 0}</Text></TouchableOpacity>
+            <TouchableOpacity onPress={() => onComment(item)} style={s.actBtn} hitSlop={8}><Ionicons name="chatbubble-outline" size={28} color="#fff" /><Text style={s.actTxt}>{item.commentsCount || 0}</Text></TouchableOpacity>
             <TouchableOpacity onPress={toggleRepost} style={s.actBtn} hitSlop={8}><Ionicons name="repeat" size={29} color={reposted ? BRAND : '#fff'} /><Text style={s.actTxt}>{repostCount}</Text></TouchableOpacity>
-            <View style={s.actBtn}><SaveButton saved={saved} size={27} color="#fff" onPress={toggleSave} onLongPress={onSaveSheet} /></View>
-            <TouchableOpacity onPress={onShare} style={s.actBtn} hitSlop={8}><Ionicons name="paper-plane-outline" size={26} color="#fff" /></TouchableOpacity>
+            <View style={s.actBtn}><SaveButton saved={saved} size={27} color="#fff" onPress={toggleSave} onLongPress={() => onSaveSheet(item)} /></View>
+            <TouchableOpacity onPress={() => onShare(item)} style={s.actBtn} hitSlop={8}><Ionicons name="paper-plane-outline" size={26} color="#fff" /></TouchableOpacity>
             <TouchableOpacity onPress={() => setOptOpen(true)} style={s.actBtn} hitSlop={10}><Ionicons name="ellipsis-vertical" size={23} color="#fff" /></TouchableOpacity>
           </View>
 
@@ -599,7 +633,31 @@ function ReelItem({
       />
     </View>
   );
-}
+}, (prev, next) => {
+  return (
+    prev.reelHeight === next.reelHeight &&
+    prev.active === next.active &&
+    prev.isNext === next.isNext &&
+    prev.focused === next.focused &&
+    prev.appActive === next.appActive &&
+    prev.autoplayAllowed === next.autoplayAllowed &&
+    prev.preferLite === next.preferLite &&
+    prev.lowerQualityPreviews === next.lowerQualityPreviews &&
+    prev.muted === next.muted &&
+    prev.autoScroll === next.autoScroll &&
+    prev.item.id === next.item.id &&
+    prev.item.caption === next.item.caption &&
+    prev.item.commentsCount === next.item.commentsCount &&
+    prev.item.isArchived === next.item.isArchived &&
+    prev.item.likes?.length === next.item.likes?.length &&
+    prev.item.reposts?.length === next.item.reposts?.length &&
+    prev.owner?.username === next.owner?.username &&
+    prev.owner?.avatar === next.owner?.avatar &&
+    prev.owner?.photoUrl === next.owner?.photoUrl &&
+    prev.me?.following?.length === next.me?.following?.length &&
+    prev.me?.savedPosts?.length === next.me?.savedPosts?.length
+  );
+});
 
 export default function ReelsScreen() {
   const { startId } = useLocalSearchParams<{ startId?: string }>();
@@ -618,6 +676,8 @@ export default function ReelsScreen() {
   const [reels, setReels] = useState<any[]>([]);
   const [me, setMe] = useState<any>(null);
   const [usersMap, setUsersMap] = useState<Record<string, any>>({});
+  const usersMapRef = useRef<Record<string, any>>({});
+  usersMapRef.current = usersMap;
   const [activeId, setActiveId] = useState('');
   const [containerH, setContainerH] = useState(INITIAL_H);
   const [commentPost, setCommentPost] = useState<any>(null);
@@ -693,30 +753,42 @@ export default function ReelsScreen() {
     return filtered;
   }, [reels, usersMap, me, uid, feedTab, startId]);
 
+  const shownReelsRef = useRef(shownReels);
+  shownReelsRef.current = shownReels;
+
   const policy = resolveVideoPolicy(me, false);
   const activeIdx = shownReels.findIndex((r) => r.id === activeId);
   const nextReelId = policy.preloadWindow > 0 && activeIdx >= 0 && activeIdx + 1 < shownReels.length
     ? shownReels[activeIdx + 1].id
     : '';
 
-  const goNext = (curId: string) => {
-    const idx = shownReels.findIndex((r) => r.id === curId);
-    if (idx >= 0 && idx + 1 < shownReels.length) listRef.current?.scrollToIndex({ index: idx + 1, animated: true });
-  };
-  const showRepostToast = (rid: string) => { setToastReelId(rid); if (timerRef.current) clearTimeout(timerRef.current); timerRef.current = setTimeout(() => setToastReelId(null), 4000); };
+  const getUsersMap = useCallback(() => usersMapRef.current, []);
+  const onToggleMute = useCallback(() => setReelsMuted((m) => !m), []);
+  const onToggleAutoScroll = useCallback(() => setAutoScroll((v) => !v), []);
+  const goNext = useCallback((curId: string) => {
+    const list = shownReelsRef.current;
+    const idx = list.findIndex((r) => r.id === curId);
+    if (idx >= 0 && idx + 1 < list.length) listRef.current?.scrollToIndex({ index: idx + 1, animated: true });
+  }, []);
+  const showRepostToast = useCallback((rid: string) => {
+    setToastReelId(rid);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => setToastReelId(null), 4000);
+  }, []);
   const undoRepost = async () => { if (!uid || !toastReelId) return; const r = toastReelId; setToastReelId(null); await updateDoc(doc(db, 'posts', r), { reposts: arrayRemove(uid), [`repostThoughts.${uid}`]: deleteField() }).catch(() => {}); };
   const onView = useRef(({ viewableItems }: any) => { if (viewableItems[0]?.item?.id) setActiveId(viewableItems[0].item.id); }).current;
 
   const openCommentSafe = useCallback((reel: any) => {
     setCommentPost((prev: any) => (prev?.id === reel.id ? prev : reel));
   }, []);
+  const onOpenMoreModal = useCallback((type: string, reel: any) => setMoreModal({ type, reel }), []);
 
-  const handleInterested = async (reel: any) => {
+  const handleInterested = useCallback(async (reel: any) => {
     try {
       const res = await saveReelInterest({ reel, myUid: uid, me, interested: true });
       Alert.alert('Preference Saved', res.alreadyMarked ? 'Already marked as Interested.' : 'We will show more Reels like this.');
     } catch (e: any) { Alert.alert('Error', e?.message || 'Could not save preference.'); }
-  };
+  }, [uid, me]);
 
   const handleNotInterested = async (reason: string) => {
     if (!moreModal?.reel) return;
@@ -727,23 +799,23 @@ export default function ReelsScreen() {
     } catch (e: any) { Alert.alert('Error', e?.message || 'Could not record feedback.'); }
   };
 
-  const handleHideCreator = async (targetUid: string) => {
+  const handleHideCreator = useCallback(async (targetUid: string) => {
     if (!uid || !targetUid || targetUid === uid) return;
     await updateDoc(doc(db, 'users', uid), { hiddenCreators: arrayUnion(targetUid) }).catch(() => {});
     Alert.alert('Creator Hidden', 'You can unhide creators anytime in Settings & Privacy → Hidden Creators.');
-  };
+  }, [uid]);
 
-  const handleArchiveReel = async (reel: any) => {
+  const handleArchiveReel = useCallback(async (reel: any) => {
     await updateDoc(doc(db, 'posts', reel.id), { isArchived: !reel.isArchived, updatedAt: serverTimestamp() }).catch(() => {});
     Alert.alert(reel.isArchived ? 'Restored' : 'Archived', reel.isArchived ? 'Reel restored to feed.' : 'Reel moved to your private Archive.');
-  };
+  }, []);
 
-  const handleDeleteReel = (reel: any) => {
+  const handleDeleteReel = useCallback((reel: any) => {
     Alert.alert('Delete Reel?', 'This permanently removes the Reel from Flevora.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Delete', style: 'destructive', onPress: () => deleteDoc(doc(db, 'posts', reel.id)).catch(() => Alert.alert('Error', 'Could not delete Reel.')) },
     ]);
-  };
+  }, []);
 
   const bottomBlackH = Math.max(insets.bottom, 8) + 64;
 
@@ -797,22 +869,22 @@ export default function ReelsScreen() {
               preferLite={policy.preferLiteQuality}
               lowerQualityPreviews={policy.lowerQualityPreviews}
               muted={reelsMuted}
-              onToggleMute={() => setReelsMuted((m) => !m)}
+              onToggleMute={onToggleMute}
               tapToPlayLabel={VL.tapToPlay}
               videoFailedLabel={VL.videoFailed}
               retryLabel={VL.retry}
               me={me}
               owner={usersMap[item.uid]}
-              usersMap={usersMap}
+              getUsersMap={getUsersMap}
               autoScroll={autoScroll}
-              onToggleAutoScroll={() => setAutoScroll((v) => !v)}
-              onNextReel={() => goNext(item.id)}
-              onComment={() => openCommentSafe(item)}
-              onShare={() => setShareReel(item)}
-              onLikes={() => setLikesPost(item)}
+              onToggleAutoScroll={onToggleAutoScroll}
+              onNextReel={goNext}
+              onComment={openCommentSafe}
+              onShare={setShareReel}
+              onLikes={setLikesPost}
               onRepostToast={showRepostToast}
-              onSaveSheet={() => setSaveTarget(item)}
-              onOpenMoreModal={(type: string, reel: any) => setMoreModal({ type, reel })}
+              onSaveSheet={setSaveTarget}
+              onOpenMoreModal={onOpenMoreModal}
               onInterested={handleInterested}
               onHideCreator={handleHideCreator}
               onArchiveReel={handleArchiveReel}
