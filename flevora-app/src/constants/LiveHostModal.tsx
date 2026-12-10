@@ -11,7 +11,7 @@ import { useTheme, BRAND, BRAND_TEXT } from './theme';
 import {
   LiveQuestion, deleteLiveComment, dismissLiveQuestion, endLiveSession,
   markLiveQuestionAnswered, moderateViewer, pinLiveComment, reportLiveContent,
-  respondGuestRequest, selectLiveQuestion, sendLiveChatMessage,
+  respondGuestRequest, selectLiveQuestion, sendLiveChatMessage, sendLiveHeartbeat,
   syncLiveViewerCount, toggleLiveComments, toggleModerator,
 } from './liveSystem';
 import { ShareModal } from './ShareModal';
@@ -77,7 +77,9 @@ export function LiveHostModal({
 
   useEffect(() => {
     if (!visible || !liveId || endedSummary) return;
+    sendLiveHeartbeat(liveId);
     const syncTimer = setInterval(() => {
+      sendLiveHeartbeat(liveId);
       syncLiveViewerCount(liveId, live?.peakViewers || 0);
     }, 15_000);
     return () => clearInterval(syncTimer);
@@ -147,7 +149,8 @@ export function LiveHostModal({
   const pendingGuests = guestReqs.filter((g) => g.status === 'pending' && g.direction === 'viewer_request');
   const pendingQuestions = questions.filter((q) => q.status !== 'answered');
   const mods: string[] = Array.isArray(live?.moderators) ? live.moderators : [];
-    if (endedSummary) {
+
+  if (endedSummary) {
     return (
       <Modal visible={visible} animationType="fade" onRequestClose={onClose}>
         <View style={[styles.endWrap, { backgroundColor: c.background }]}>
@@ -405,4 +408,3 @@ const styles = StyleSheet.create({
   sumRow: { flexDirection: 'row', justifyContent: 'space-between' },
   doneBtn: { width: '100%', paddingVertical: 14, borderRadius: 14, alignItems: 'center', marginTop: 20 },
 });
-    
