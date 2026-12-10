@@ -10,7 +10,7 @@ import { setAudioModeAsync, useAudioPlayer } from 'expo-audio';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   collection, query, where, orderBy, onSnapshot, doc, updateDoc, deleteDoc,
-  arrayUnion, arrayRemove, deleteField, serverTimestamp,
+  arrayUnion, arrayRemove, deleteField, serverTimestamp, getDocs, limit,
 } from 'firebase/firestore';
 import { auth, db } from '../config';
 import { CommentModal } from '../constants/CommentModal';
@@ -49,7 +49,7 @@ const formatSec = (sec: number) => {
 
 function ReelItem({
   item, reelHeight, active, isNext, focused, appActive, autoplayAllowed, preferLite, lowerQualityPreviews,
-  muted, onToggleMute, tapToPlayLabel, videoFailedLabel, retryLabel, me, owner, autoScroll, onToggleAutoScroll, onNextReel,
+  muted, onToggleMute, tapToPlayLabel, videoFailedLabel, retryLabel, me, owner, usersMap, autoScroll, onToggleAutoScroll, onNextReel,
   onComment, onShare, onLikes, onRepostToast, onSaveSheet, onOpenMoreModal, onInterested,
   onHideCreator, onArchiveReel, onDeleteReel,
 }: any) {
@@ -64,6 +64,7 @@ function ReelItem({
   const [duration, setDuration] = useState<number>(Number(item.duration) || 0);
   const [isDragging, setIsDragging] = useState(false);
   const [dragRatio, setDragRatio] = useState(0);
+  const [capExpanded, setCapExpanded] = useState(false);
 
   const [liked, setLiked] = useState(Array.isArray(item.likes) && item.likes.includes(uid));
   const [likeCount, setLikeCount] = useState(Array.isArray(item.likes) ? item.likes.length : 0);
@@ -118,6 +119,10 @@ function ReelItem({
   useEffect(() => {
     setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
   }, []);
+
+  useEffect(() => {
+    setCapExpanded(false);
+  }, [item.id]);
 
   const edgePanResponder = useMemo(
     () =>
@@ -346,27 +351,68 @@ function ReelItem({
     await updateDoc(doc(db, 'users', item.uid), { followers: following ? arrayRemove(uid) : arrayUnion(uid) }).catch(() => {});
   };
 
-  const renderCaption = (txt: any) => {
-    const str = typeof txt === 'string' ? txt : String(txt || '');
-    return (
-      <Text style={s.capTxt} numberOfLines={2}>
-        {str.split(/([@#][a-zA-Z0-9._]+)/g).map((part, idx) =>
-          part.startsWith('#') ? (
-            <Text key={idx} style={{ color: BRAND, fontWeight: '700' }} onPress={() => !screenLocked && router.navigate({ pathname: '/explore', params: { q: part } } as any)}>{part}</Text>
-          ) : part.startsWith('@') ? (
-            <Text key={idx} style={{ color: '#93C5FD', fontWeight: '700' }} onPress={() => !screenLocked && router.navigate({ pathname: '/explore', params: { q: part.slice(1) } } as any)}>{part}</Text>
-          ) : (
-            <Text key={idx}>{part}</Text>
-          )
-        )}
-      </Text>
-    );
+  const openMentionProfile = async (rawUsername: string) => {
+    if (screenLocked) return;
+    const uname = rawUsername.trim().toLowerCase();
+    if (!uname) return;
+    try {
+      const cached = Object.values(usersMap || {}).find(
+        (u: any) => String(u?.username || '').toLowerCase() === uname
+      ) as any;
+      if (cached?.id) {
+        if (['deleted', 'suspended', 'deactivated', 'banned'].includes(cached.status)) {
+          Alert.alert('Unavailable', 'This account is no longer available.');
+        } else {
+          router.push(`/user/${cached.id}` as any);
+        }
+        return;
+      }
+      const snap = await getDocs(query(collection(db, 'users'), where('username', '==', uname), limit(1)));
+      if (!snap.empty) {
+        const d = snap.docs[0].data() || {};
+        if (['deleted', 'suspended', 'deactivated', 'banned'].includes(d.status)) {
+          Alert.alert('Unavailable', 'This account is no longer available.');
+        } else {
+          router.push(`/user/${snap.docs[0].id}` as any);
+        }
+        return;
+      }
+      Alert.alert('User Not Found', `@${uname} does not exist.`);
+    } catch {
+      Alert.alert('Error', 'Could not open profile.');
+    }
   };
 
-  const shownRatio = isDragging ? dragRatio : progressRatio;
+  const renderCaption = (txt: any) => {
+    const str = typeof txt === 'string' ? txt : String(txt || '');
+    const isLong = str.length > 75 || str.includes('\n');
+    return (
+      <View style={{ marginTop: 6 }}>
+        <Text style={[s.capTxt, { marginTop: 0 }]} numberOfLines={capExpanded ? undefined : 2}>
+          {str.split(/([@#][a-zA-Z0-9._]+)/g).map((part, idx) =>
+            part.startsWith('#') ? (
+              <Text key={idx} style={{ color: BRAND, fontWeight: '700' }} onPress={() => !screenLocked && router.navigate({ pathname: '/explore', params: { q: part } } as any)}>{part}</Text>
+            ) : part.startsWith('@') ? (
+              <Text key={idx} style={{ color: '#93C5FD', fontWeight: '700' }} onPress={() => openMentionProfile(part.slice(1))}>{part}</Text>
+            ) : (
+              <Text key={idx}>{part}</Text>
+            )
+          )}
+        </Text>
+        {isLong && (
+          <TouchableOpacity onPress={() => setCapExpanded((v) => !v)} hitSlop={6} style={{ alignSelf: 'flex-start', marginTop: 2 }}>
+            <Text style={{ color: 'rgba(255,255,255,0.72)', fontSize: 12, fontWeight: '700' }}>
+              {capExpanded ? 'less' : '... more'}
+            </Text>
+          </TouchableOpacity>
+        )}
+      </View>
+    );
+  };
+    const shownRatio = isDragging ? dragRatio : progressRatio;
   const showTimeline = duration >= 30;
   const is2xActive = hold2x || locked2x;
-    return (
+  return (
     <View style={[s.reel, { height: reelHeight }]}>
       {!!posterUri && <Image source={{ uri: posterUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
       {shouldMountPlayer && (
@@ -581,6 +627,7 @@ export default function ReelsScreen() {
   const [moreModal, setMoreModal] = useState<{ type: string; reel: any } | null>(null);
   const [toastReelId, setToastReelId] = useState<string | null>(null);
   const timerRef = useRef<any>(null);
+  const stableOrderRef = useRef<string[]>([]);
 
   useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
 
@@ -590,12 +637,25 @@ export default function ReelsScreen() {
   }, []);
 
   useEffect(() => {
+    stableOrderRef.current = [];
+  }, [feedTab, startId]);
+
+  useEffect(() => {
+    if (startId) {
+      setActiveId(startId);
+      setTimeout(() => {
+        try { listRef.current?.scrollToIndex({ index: 0, animated: false }); } catch {}
+      }, 60);
+    }
+  }, [startId]);
+
+  useEffect(() => {
     const q = query(collection(db, 'posts'), where('mediaType', '==', 'video'), orderBy('createdAt', 'desc'));
     const u1 = onSnapshot(q, (snap) => {
       let list = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       if (startId) { const idx = list.findIndex((r) => r.id === startId); if (idx > 0) list = [list[idx], ...list.slice(0, idx), ...list.slice(idx + 1)]; }
       setReels(list);
-      if (list[0] && !activeId) setActiveId(list[0].id);
+      if (list[0] && !activeId) setActiveId(startId || list[0].id);
     }, () => {});
     const u2 = onSnapshot(collection(db, 'users'), (snap) => {
       const m: Record<string, any> = {}; snap.docs.forEach((d) => { m[d.id] = { id: d.id, ...d.data() }; });
@@ -612,7 +672,24 @@ export default function ReelsScreen() {
       if (feedTab === 'following') return Array.isArray(me?.following) && me.following.includes(r.uid);
       return true;
     });
-    if (feedTab === 'forYou' && !startId && typeof rankReelsForYou === 'function') return rankReelsForYou(filtered, me);
+    if (feedTab === 'forYou' && !startId && typeof rankReelsForYou === 'function') {
+      if (stableOrderRef.current.length === 0 && filtered.length > 0) {
+        const ranked = rankReelsForYou(filtered, me);
+        stableOrderRef.current = ranked.map((r) => r.id);
+        return ranked;
+      }
+      const byId = new Map(filtered.map((r) => [r.id, r]));
+      const ordered: any[] = [];
+      stableOrderRef.current.forEach((id) => {
+        const found = byId.get(id);
+        if (found) { ordered.push(found); byId.delete(id); }
+      });
+      byId.forEach((r) => {
+        ordered.push(r);
+        stableOrderRef.current.push(r.id);
+      });
+      return ordered;
+    }
     return filtered;
   }, [reels, usersMap, me, uid, feedTab, startId]);
 
@@ -726,6 +803,7 @@ export default function ReelsScreen() {
               retryLabel={VL.retry}
               me={me}
               owner={usersMap[item.uid]}
+              usersMap={usersMap}
               autoScroll={autoScroll}
               onToggleAutoScroll={() => setAutoScroll((v) => !v)}
               onNextReel={() => goNext(item.id)}
