@@ -24,6 +24,12 @@ import { buildCustomizedGridList, getProfileAppearance, ProfileLinkItem } from '
 
 const SCREEN_W = Dimensions.get('window').width;
 
+const formatViewCount = (n: number) => {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
+  return String(Math.max(0, Math.floor(n)));
+};
+
 export default function UserProfileScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
@@ -210,7 +216,8 @@ export default function UserProfileScreen() {
   const isRestricted = Array.isArray(me?.restrictedUsers) && me.restrictedUsers.includes(id);
   const activeVisitorNote = canSeeNote(visitorNote, myUid, id, me, profile) ? visitorNote : null;
   const modalIds = followMode === 'friends' ? visitorFriendIds : followMode === 'followers' ? (profile.followers || []) : (profile.following || []);
-    return (
+
+  return (
     <View style={[styles.container, { backgroundColor: c.background }]}>
       <View style={styles.topBar}>
         <TouchableOpacity onPress={() => router.back()}><Ionicons name="arrow-back" size={24} color={c.text} /></TouchableOpacity>
@@ -369,6 +376,12 @@ export default function UserProfileScreen() {
             ) : item.mediaType === 'video' ? (
               <Ionicons name="play" size={16} color="#fff" style={styles.badge} />
             ) : null}
+            {(tab === 'posts' || tab === 'reels') && (tab === 'reels' || item.mediaType === 'video' || (typeof item.views === 'number' && item.views > 0)) && (
+              <View style={styles.viewsBadge}>
+                <Ionicons name="eye-outline" size={13} color="#fff" />
+                <Text style={styles.viewsTxt}>{formatViewCount(Number(item.views || 0))}</Text>
+              </View>
+            )}
           </TouchableOpacity>
         )}
       />
@@ -407,5 +420,6 @@ const styles = StyleSheet.create({
   tabs: { flexDirection: 'row', borderBottomWidth: 1, marginTop: 8 },
   tabBtn: { flex: 1, alignItems: 'center', paddingVertical: 10 },
   badge: { position: 'absolute', top: 6, right: 6 },
+  viewsBadge: { position: 'absolute', bottom: 6, left: 6, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(0,0,0,0.45)', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 8 },
+  viewsTxt: { color: '#fff', fontSize: 11, fontWeight: '700' },
 });
-              
