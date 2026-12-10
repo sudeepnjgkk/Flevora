@@ -4,10 +4,11 @@ import {
   doc, updateDoc, arrayUnion, arrayRemove,
   QueryDocumentSnapshot, DocumentData,
 } from 'firebase/firestore';
-import { db } from '../config';
+import { auth, db } from '../config';
 import { sendNotification } from './notify';
 
 export type SearchTab = 'top' | 'accounts' | 'posts' | 'reels' | 'tags' | 'places';
+export type ExploreFeedTab = 'for_you' | 'trending' | 'reels';
 
 // Cloudinary video URL se lightweight JPG thumbnail nikalta hai (poora video download nahi hota)
 export function getThumbUrl(post: any): string {
@@ -54,8 +55,8 @@ export function canViewPost(post: any, author: any, me: any, myUid: string): boo
   return iFollow || inFollowers;
 }
 
-// Per-user private search history (sign-out hone par guest key)
 const historyKey = (uid: string) => (uid ? `flevora_searches_${uid}` : 'flevora_searches_guest');
+const dismissedKey = (uid: string) => (uid ? `flevora_dismissed_creators_${uid}` : 'flevora_dismissed_creators_guest');
 
 export async function loadSearchHistory(uid: string): Promise<string[]> {
   try {
@@ -88,7 +89,6 @@ export async function clearSearchHistoryAll(uid: string): Promise<string[]> {
   return [];
 }
 
-// Paginated Explore posts (Spark-compatible: sirf pageSize docs fetch hote hain)
 export async function fetchExplorePostsPage(
   cursor: QueryDocumentSnapshot<DocumentData> | null,
   pageSize = 18
@@ -104,7 +104,6 @@ export async function fetchExplorePostsPage(
   };
 }
 
-// Paginated Reels discovery
 export async function fetchReelsPage(
   cursor: QueryDocumentSnapshot<DocumentData> | null,
   pageSize = 18
@@ -120,7 +119,6 @@ export async function fetchReelsPage(
   };
 }
 
-// Paginated Hashtag posts (case-insensitive normalized lowercase #tag)
 export async function fetchHashtagPostsPage(
   rawTag: string,
   cursor: QueryDocumentSnapshot<DocumentData> | null,
@@ -140,8 +138,6 @@ export async function fetchHashtagPostsPage(
   };
 }
 
-// Scalable Account search: Firestore Spark par full-text index nahi hota,
-// isliye username prefix range query + bounded recent users sample merge kiya gaya hai.
 export async function searchAccounts(qRaw: string, pageSize = 25): Promise<any[]> {
   const qLower = qRaw.trim().toLowerCase().replace(/^@/, '');
   if (!qLower) {
@@ -160,7 +156,6 @@ export async function searchAccounts(qRaw: string, pageSize = 25): Promise<any[]
   const byId: Record<string, any> = {};
   prefixSnap.docs.forEach((d) => { byId[d.id] = { id: d.id, ...d.data() }; });
 
-  // Display name (fullName) ya partial username match ke liye bounded sample
   const sampleSnap = await getDocs(query(collection(db, 'users'), limit(40)));
   sampleSnap.docs.forEach((d) => {
     if (byId[d.id]) return;
@@ -181,7 +176,6 @@ export async function searchAccounts(qRaw: string, pageSize = 25): Promise<any[]
   });
 }
 
-// Genuine engagement + text relevance ranking (no fake scores)
 export function scorePostMatch(post: any, qLower: string): number {
   const cap = (post.caption || '').toLowerCase();
   const uname = (post.username || '').toLowerCase();
@@ -204,7 +198,6 @@ export function scorePostMatch(post: any, qLower: string): number {
   return score + Math.min(20, likes + comments + Math.floor(views / 10));
 }
 
-// Real hashtag counts from loaded authorized posts
 export function extractRealHashtags(posts: any[], filterQuery = ''): { tag: string; count: number }[] {
   const counts: Record<string, number> = {};
   posts.forEach((p) => {
@@ -221,7 +214,6 @@ export function extractRealHashtags(posts: any[], filterQuery = ''): { tag: stri
     .sort((a, b) => b.count - a.count);
 }
 
-// Real place counts from posts that actually have location metadata
 export function extractRealPlaces(posts: any[], filterQuery = ''): { place: string; count: number }[] {
   const counts: Record<string, { display: string; count: number }> = {};
   posts.forEach((p) => {
@@ -238,7 +230,81 @@ export function extractRealPlaces(posts: any[], filterQuery = ''): { place: stri
     .sort((a, b) => b.count - a.count);
 }
 
-// Existing follow/unfollow/request logic preserved + unified sendNotification
+// Spark-compatible Explore helpers (used by explore.tsx)
+export async function fetchExploreBackendFeed(
+  _tab: ExploreFeedTab,
+  _queryStr = '',
+  _cursor: string | null = null,
+  _pageSize = 18
+): Promise<{
+  ok: boolean;
+  items?: any[];
+  nextCursor?: string | null;
+  hasMore?: boolean;
+  trendingTags?: { tag: string; count: number }[];
+} | null> {
+  return null;
+}
+
+export async function fetchSuggestedCreatorsBackend(limitCount = 12): Promise<{
+  ok: boolean;
+  creators: any[];
+}> {
+  try {
+    const myUid = auth.currentUser?.uid || '';
+    let dismissed: string[] = [];
+    try {
+      const raw = await AsyncStorage.getItem(dismissedKey(myUid));
+      const parsed = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(parsed)) dismissed = parsed;
+    } catch {}
+    const users = await searchAccounts('', Math.max(limitCount + 8, 20));
+    const filtered = users.filter((u) => !dismissed.includes(u.id)).slice(0, limitCount);
+    return { ok: true, creators: filtered };
+  } catch {
+    return { ok: false, creators: [] };
+  }
+}
+
+export async function dismissCreatorBackend(creatorUid: string): Promise<void> {
+  if (!creatorUid) return;
+  const myUid = auth.currentUser?.uid || '';
+  try {
+    const raw = await AsyncStorage.getItem(dismissedKey(myUid));
+    const parsed = raw ? JSON.parse(raw) : [];
+    const list = Array.isArray(parsed) ? parsed : [];
+    if (!list.includes(creatorUid)) {
+      await AsyncStorage.setItem(dismissedKey(myUid), JSON.stringify([...list, creatorUid].slice(-50)));
+    }
+  } catch {}
+}
+
+export async function searchExploreBackend(
+  _q: string,
+  _limitCount = 18
+): Promise<{
+  ok: boolean;
+  accounts?: any[];
+  posts?: any[];
+  reels?: any[];
+  hashtags?: { tag: string; count: number }[];
+  places?: { place: string; count: number }[];
+} | null> {
+  return null;
+}
+
+export async function fetchHashtagBackend(
+  _tag: string,
+  _sort: 'popular' | 'recent' = 'popular',
+  _limitCount = 24
+): Promise<{
+  ok: boolean;
+  items?: any[];
+  relatedTags?: { tag: string; count: number }[];
+} | null> {
+  return null;
+}
+
 export async function toggleFollowUser(targetUser: any, me: any, myUid: string): Promise<'following' | 'requested' | 'none'> {
   if (!myUid || !targetUser?.id || myUid === targetUser.id) return 'none';
   const targetId = targetUser.id;
