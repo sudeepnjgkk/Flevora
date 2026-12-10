@@ -78,7 +78,26 @@ function AppContent() {
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (!isSubRoute && activeTab !== 0) {
+      if (switcherOpen) {
+        setSwitcherOpen(false);
+        return true;
+      }
+      if (pushPromptOpen) {
+        setPushPromptOpen(false);
+        return true;
+      }
+      if (incomingCall) {
+        return true;
+      }
+      if (isSubRoute) {
+        if (router.canGoBack()) {
+          router.back();
+        } else {
+          router.navigate('/' as any);
+        }
+        return true;
+      }
+      if (activeTab !== 0) {
         setActiveTab(0);
         pagerRef.current?.setPage(0);
         return true;
@@ -86,7 +105,7 @@ function AppContent() {
       return false;
     });
     return () => sub.remove();
-  }, [isSubRoute, activeTab]);
+  }, [isSubRoute, activeTab, switcherOpen, pushPromptOpen, incomingCall, router]);
 
   const handleSelectTab = (idx: number) => {
     setActiveTab(idx);
@@ -317,4 +336,3 @@ const styles = StyleSheet.create({
   hidden: { display: 'none' },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
 });
-    
