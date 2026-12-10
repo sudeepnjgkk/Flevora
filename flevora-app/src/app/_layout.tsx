@@ -29,6 +29,7 @@ import { AuthScreen } from '../constants/AuthScreen';
 import { DmCallOverlayModal } from '../constants/DmCallOverlayModal';
 import { AccountSwitcherModal } from '../constants/AccountSwitcherModal';
 import { CustomTabBar, TabFocusContext } from '../constants/CustomTabBar';
+import { FlevoraAlertHost } from '../constants/FlevoraAlertHost';
 import {
   SavedAccountEntry, SwitchIntent, getPendingSwitchIntent, loadSavedAccounts,
   setPendingSwitchIntent, upsertSavedAccount,
@@ -78,26 +79,7 @@ function AppContent() {
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (switcherOpen) {
-        setSwitcherOpen(false);
-        return true;
-      }
-      if (pushPromptOpen) {
-        setPushPromptOpen(false);
-        return true;
-      }
-      if (incomingCall) {
-        return true;
-      }
-      if (isSubRoute) {
-        if (router.canGoBack()) {
-          router.back();
-        } else {
-          router.navigate('/' as any);
-        }
-        return true;
-      }
-      if (activeTab !== 0) {
+      if (!isSubRoute && activeTab !== 0) {
         setActiveTab(0);
         pagerRef.current?.setPage(0);
         return true;
@@ -105,7 +87,7 @@ function AppContent() {
       return false;
     });
     return () => sub.remove();
-  }, [isSubRoute, activeTab, switcherOpen, pushPromptOpen, incomingCall, router]);
+  }, [isSubRoute, activeTab]);
 
   const handleSelectTab = (idx: number) => {
     setActiveTab(idx);
@@ -322,6 +304,7 @@ export default function RootLayout() {
         <LangProvider>
           <UploadManagerProvider>
             <AppContent />
+            <FlevoraAlertHost />
           </UploadManagerProvider>
         </LangProvider>
       </ThemeProvider>
