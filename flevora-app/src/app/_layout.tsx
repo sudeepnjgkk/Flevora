@@ -6,6 +6,7 @@ import { Slot, usePathname, useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import PagerView from 'react-native-pager-view';
 import * as WebBrowser from 'expo-web-browser';
+import * as AuthSession from 'expo-auth-session';
 import * as Google from 'expo-auth-session/providers/google';
 import * as Notifications from 'expo-notifications';
 import {
@@ -28,7 +29,7 @@ import { ErrorBoundary } from '../constants/ErrorBoundary';
 import { AuthScreen } from '../constants/AuthScreen';
 import { DmCallOverlayModal } from '../constants/DmCallOverlayModal';
 import { AccountSwitcherModal } from '../constants/AccountSwitcherModal';
-import { CustomTabBar, TabFocusContext } from '../constants/CustomTabBar';
+import { CustomTabBar, TabBarHiddenContext, TabFocusContext } from '../constants/CustomTabBar';
 import { FlevoraAlertHost } from '../constants/FlevoraAlertHost';
 import {
   SavedAccountEntry, SwitchIntent, getPendingSwitchIntent, loadSavedAccounts,
@@ -46,6 +47,10 @@ WebBrowser.maybeCompleteAuthSession();
 const GOOGLE_WEB_CLIENT_ID = '506028452820-ogmgf2cshvpsd1b0639aa9m95d81t3u8.apps.googleusercontent.com';
 const GOOGLE_ANDROID_CLIENT_ID = '506028452820-aklgfkfhk631nhctjg1crorgl8a31qkf.apps.googleusercontent.com';
 
+const GOOGLE_REDIRECT_URI = AuthSession.makeRedirectUri({
+  native: 'com.sudeep098.flevoraapp:/oauthredirect',
+});
+
 const SWIPE_TABS = ['/', '/reels', '/messages', '/explore', '/profile'] as const;
 
 function AppContent() {
@@ -62,6 +67,7 @@ function AppContent() {
   const [savedAccounts, setSavedAccounts] = useState<SavedAccountEntry[]>([]);
   const [switchIntent, setSwitchIntent] = useState<SwitchIntent | null>(null);
   const [activeTab, setActiveTab] = useState(0);
+  const [tabBarHidden, setTabBarHidden] = useState(false);
   const pagerRef = useRef<PagerView>(null);
   const prevUidRef = useRef<string>('');
   const pendingRouteRef = useRef<{ route: string; targetUid?: string } | null>(null);
@@ -97,11 +103,12 @@ function AppContent() {
   const [request, response, promptAsync] = Google.useIdTokenAuthRequest({
     androidClientId: GOOGLE_ANDROID_CLIENT_ID,
     webClientId: GOOGLE_WEB_CLIENT_ID,
-    redirectUri: 'com.sudeep098.flevoraapp:/oauthredirect',
+    redirectUri: GOOGLE_REDIRECT_URI,
   });
 
   useEffect(() => {
-    if (response?.type === 'success' && response.params.id_token) {
+    if (!response) return;
+    if (response.type === 'success' && response.params.id_token) {
       const cred = GoogleAuthProvider.credential(response.params.id_token);
       signInWithCredential(auth, cred).then(async (res) => {
         const ref = doc(db, 'users', res.user.uid);
@@ -118,6 +125,8 @@ function AppContent() {
           });
         }
       }).catch(() => Alert.alert('Google Sign-In Failed', 'Could not sign in with Google.'));
+    } else if (response.type === 'error') {
+      Alert.alert('Google Sign-In Error', response.error?.message || 'Google login could not be completed. Please try again.');
     }
   }, [response]);
 
@@ -252,48 +261,52 @@ function AppContent() {
   }
 
   return (
-    <TabFocusContext.Provider value={isSubRoute ? -1 : activeTab}>
-      <StatusBar style={isReelsActive ? 'light' : 'auto'} backgroundColor={isReelsActive ? '#000000' : 'transparent'} />
-      <View style={[styles.root, { backgroundColor: isReelsActive ? '#000000' : c.background }]}>
-        <PagerView
-          key={user.uid}
-          ref={pagerRef}
-          style={[styles.pager, isSubRoute && styles.hidden]}
-          initialPage={0}
-          offscreenPageLimit={2}
-          overdrag={true}
-          onPageSelected={(e) => {
-            setActiveTab(e.nativeEvent.position);
-          }}
-        >
-          <View key="tab-0" style={styles.page}><HomeScreen /></View>
-          <View key="tab-1" style={styles.page}><ReelsScreen /></View>
-          <View key="tab-2" style={styles.page}><MessagesScreen /></View>
-          <View key="tab-3" style={styles.page}><ExploreScreen /></View>
-          <View key="tab-4" style={styles.page}><ProfileScreen /></View>
-        </PagerView>
+    <TabBarHiddenContext.Provider value={setTabBarHidden}>
+      <TabFocusContext.Provider value={isSubRoute ? -1 : activeTab}>
+        <StatusBar style={isReelsActive ? 'light' : 'auto'} backgroundColor={isReelsActive ? '#000000' : 'transparent'} />
+        <View style={[styles.root, { backgroundColor: isReelsActive ? '#000000' : c.background }]}>
+          <PagerView
+            key={user.uid}
+            ref={pagerRef}
+            style={[styles.pager, isSubRoute && styles.hidden]}
+            initialPage={0}
+            offscreenPageLimit={2}
+            overdrag={true}
+            scrollEnabled={!tabBarHidden}
+            onPageSelected={(e) => {
+              setActiveTab(e.nativeEvent.position);
+            }}
+          >
+            <View key="tab-0" style={styles.page}><HomeScreen /></View>
+            <View key="tab-1" style={styles.page}><ReelsScreen /></View>
+            <View key="tab-2" style={styles.page}><MessagesScreen /></View>
+            <View key="tab-3" style={styles.page}><ExploreScreen /></View>
+            <View key="tab-4" style={styles.page}><ProfileScreen /></View>
+          </PagerView>
 
-        {!isSubRoute && (
-          <CustomTabBar
-            activeIndex={activeTab}
-            onSelectTab={handleSelectTab}
-            onLongPressProfile={() => setSwitcherOpen(true)}
-            avatar={avatar}
-            unreadCount={unreadCount}
-          />
-        )}
+          {!isSubRoute && (
+            <CustomTabBar
+              activeIndex={activeTab}
+              onSelectTab={handleSelectTab}
+              onLongPressProfile={() => setSwitcherOpen(true)}
+              avatar={avatar}
+              unreadCount={unreadCount}
+              hidden={tabBarHidden}
+            />
+          )}
 
-        {isSubRoute && (
-          <View style={[StyleSheet.absoluteFill, { backgroundColor: c.background, zIndex: 100 }]}>
-            <Slot />
-          </View>
-        )}
+          {isSubRoute && (
+            <View style={[StyleSheet.absoluteFill, { backgroundColor: c.background, zIndex: 100 }]}>
+              <Slot />
+            </View>
+          )}
 
-        <AccountSwitcherModal visible={switcherOpen} currentUid={user.uid} onClose={() => setSwitcherOpen(false)} />
-        <PushPermissionModal visible={pushPromptOpen} uid={user.uid} onClose={() => setPushPromptOpen(false)} />
-        {incomingCall && <DmCallOverlayModal visible={!!incomingCall} initialCall={incomingCall} myUid={user.uid} onClose={() => setIncomingCall(null)} />}
-      </View>
-    </TabFocusContext.Provider>
+          <AccountSwitcherModal visible={switcherOpen} currentUid={user.uid} onClose={() => setSwitcherOpen(false)} />
+          <PushPermissionModal visible={pushPromptOpen} uid={user.uid} onClose={() => setPushPromptOpen(false)} />
+          {incomingCall && <DmCallOverlayModal visible={!!incomingCall} initialCall={incomingCall} myUid={user.uid} onClose={() => setIncomingCall(null)} />}
+        </View>
+      </TabFocusContext.Provider>
+    </TabBarHiddenContext.Provider>
   );
 }
 
