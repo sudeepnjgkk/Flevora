@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, TextInput, TouchableOpacity, FlatList, Image, StyleSheet, ScrollView, ActivityIndicator, Alert } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, FlatList, Image, StyleSheet, ScrollView, ActivityIndicator, Alert, BackHandler } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams } from 'expo-router';
 import { collection, query, where, orderBy, limit, onSnapshot, doc, addDoc, setDoc, updateDoc, arrayUnion, serverTimestamp } from 'firebase/firestore';
@@ -13,6 +13,7 @@ import { NoteModal, NoteDetailModal, canSeeNote } from '../constants/NoteModal';
 import { DmChatRoom } from '../constants/DmChatRoom';
 import { DmRequestsView } from '../constants/DmRequestsView';
 import { BroadcastChannelsHub } from '../constants/BroadcastChannelsHub';
+import { useSetTabBarHidden, useTabFocused } from '../constants/CustomTabBar';
 
 export default function MessagesScreen() {
   const params = useLocalSearchParams<{ uid?: string; name?: string }>();
@@ -20,6 +21,8 @@ export default function MessagesScreen() {
   const { lang } = useLang();
   const L = dmT(lang);
   const myUid = auth.currentUser?.uid || '';
+  const setTabBarHidden = useSetTabBarHidden();
+  const isMessagesFocused = useTabFocused(2);
 
   const [me, setMe] = useState<any>(null);
   const [users, setUsers] = useState<any[]>([]);
@@ -39,6 +42,29 @@ export default function MessagesScreen() {
   const [selected, setSelected] = useState<string[]>([]);
   const [detailNote, setDetailNote] = useState<{ note: any; owner: any } | null>(null);
   const [modals, setModals] = useState({ acc: false, more: false, newChat: false, note: false, channels: false });
+
+  useEffect(() => {
+    const shouldHide = Boolean(isMessagesFocused !== false && (activeChat || inReq));
+    setTabBarHidden(shouldHide);
+    return () => setTabBarHidden(false);
+  }, [activeChat, inReq, isMessagesFocused, setTabBarHidden]);
+
+  useEffect(() => {
+    if (isMessagesFocused === false) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (activeChat) {
+        setActiveChat(null);
+        setMsgLimit(40);
+        return true;
+      }
+      if (inReq) {
+        setInReq(false);
+        return true;
+      }
+      return false;
+    });
+    return () => sub.remove();
+  }, [isMessagesFocused, activeChat, inReq]);
 
   useEffect(() => {
     setMe(null); setConvos([]); setMsgs([]);
@@ -133,7 +159,8 @@ export default function MessagesScreen() {
     }
     setActiveChat({ chatId: cid, targetUid, targetName: uname });
   };
-    if (activeChat) {
+
+  if (activeChat) {
     const liveConvo = convos.find((cv) => cv.id === activeChat.chatId) || activeChat.convo;
     return (
       <DmChatRoom
@@ -274,4 +301,3 @@ const s = StyleSheet.create({
   chatRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingVertical: 10 },
   chatAv: { width: 48, height: 48, borderRadius: 24 },
 });
-                                                                                                                                                                                                       
