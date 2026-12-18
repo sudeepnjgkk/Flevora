@@ -10,7 +10,7 @@ import * as AuthSession from 'expo-auth-session';
 import * as Google from 'expo-auth-session/providers/google';
 import * as Notifications from 'expo-notifications';
 import {
-  View, StyleSheet, ActivityIndicator, Alert, AppState, BackHandler,
+  View, StyleSheet, ActivityIndicator, Alert, AppState, BackHandler, Animated,
 } from 'react-native';
 import {
   onAuthStateChanged, signOut, GoogleAuthProvider, signInWithCredential, User,
@@ -69,6 +69,7 @@ function AppContent() {
   const [activeTab, setActiveTab] = useState(0);
   const [tabBarHidden, setTabBarHidden] = useState(false);
   const pagerRef = useRef<PagerView>(null);
+  const scrollPosition = useRef(new Animated.Value(0)).current;
   const prevUidRef = useRef<string>('');
   const pendingRouteRef = useRef<{ route: string; targetUid?: string } | null>(null);
 
@@ -273,8 +274,13 @@ function AppContent() {
             offscreenPageLimit={2}
             overdrag={true}
             scrollEnabled={!tabBarHidden}
+            onPageScroll={(e) => {
+              const { position, offset } = e.nativeEvent;
+              scrollPosition.setValue(position + offset);
+            }}
             onPageSelected={(e) => {
               setActiveTab(e.nativeEvent.position);
+              scrollPosition.setValue(e.nativeEvent.position);
             }}
           >
             <View key="tab-0" style={styles.page}><HomeScreen /></View>
@@ -292,6 +298,7 @@ function AppContent() {
               avatar={avatar}
               unreadCount={unreadCount}
               hidden={tabBarHidden}
+              scrollPosition={scrollPosition}
             />
           )}
 
