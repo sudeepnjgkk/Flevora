@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, TextInput, FlatList, TouchableOpacity, StyleSheet, Image,
-  ActivityIndicator, RefreshControl, Keyboard, ScrollView, BackHandler,
+  ActivityIndicator, RefreshControl, Keyboard, ScrollView, BackHandler, Animated,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -44,10 +44,145 @@ const EXPLORE_STRINGS: Record<string, Record<string, string>> = {
   },
 };
 
+function GlossySlidingTabs<T extends string>({
+  tabs,
+  activeKey,
+  onSelect,
+  isDark,
+  mutedColor,
+  scrollable = false,
+  fontSize = 12,
+  padH = 14,
+  padV = 7,
+  gap = 8,
+  containerStyle,
+  contentStyle,
+}: {
+  tabs: ReadonlyArray<{ key: T; label: string }>;
+  activeKey: T;
+  onSelect: (key: T) => void;
+  isDark: boolean;
+  mutedColor: string;
+  scrollable?: boolean;
+  fontSize?: number;
+  padH?: number;
+  padV?: number;
+  gap?: number;
+  containerStyle?: any;
+  contentStyle?: any;
+}) {
+  const layoutsRef = useRef<Record<string, { x: number; width: number }>>({});
+  const scrollRef = useRef<ScrollView>(null);
+  const pillX = useRef(new Animated.Value(0)).current;
+  const pillW = useRef(new Animated.Value(0)).current;
+  const hasInitRef = useRef(false);
+  const [, setMeasureTick] = useState(0);
+
+  const animateTo = useCallback((key: string, instant = false) => {
+    const l = layoutsRef.current[key];
+    if (!l || l.width <= 0) return;
+    if (instant || !hasInitRef.current) {
+      hasInitRef.current = true;
+      pillX.setValue(l.x);
+      pillW.setValue(l.width);
+    } else {
+      Animated.parallel([
+        Animated.spring(pillX, {
+          toValue: l.x,
+          useNativeDriver: false,
+          tension: 120,
+          friction: 15,
+        }),
+        Animated.spring(pillW, {
+          toValue: l.width,
+          useNativeDriver: false,
+          tension: 120,
+          friction: 15,
+        }),
+      ]).start();
+    }
+    if (scrollable && scrollRef.current) {
+      scrollRef.current.scrollTo({ x: Math.max(0, l.x - 40), animated: !instant });
+    }
+  }, [pillX, pillW, scrollable]);
+
+  useEffect(() => {
+    animateTo(activeKey);
+  }, [activeKey, animateTo]);
+
+  const glossyBg = isDark ? 'rgba(217, 255, 54, 0.24)' : 'rgba(217, 255, 54, 0.42)';
+  const glossyBorder = isDark ? 'rgba(217, 255, 54, 0.50)' : 'rgba(155, 205, 0, 0.50)';
+  const glossySheen = isDark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(255, 255, 255, 0.70)';
+
+  const innerRow = (
+    <View style={[styles.glossyTrack, { gap }, contentStyle]}>
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.glossyPill,
+          {
+            backgroundColor: glossyBg,
+            borderColor: glossyBorder,
+            transform: [{ translateX: pillX }],
+            width: pillW,
+          },
+        ]}
+      >
+        <View style={[styles.glossyPillSheen, { backgroundColor: glossySheen }]} />
+      </Animated.View>
+      {tabs.map((tb) => {
+        const active = activeKey === tb.key;
+        return (
+          <TouchableOpacity
+            key={tb.key}
+            activeOpacity={0.78}
+            onPress={() => onSelect(tb.key)}
+            onLayout={(e) => {
+              const { x, width } = e.nativeEvent.layout;
+              const prev = layoutsRef.current[tb.key];
+              if (!prev || Math.abs(prev.x - x) > 0.5 || Math.abs(prev.width - width) > 0.5) {
+                layoutsRef.current[tb.key] = { x, width };
+                if (tb.key === activeKey) animateTo(activeKey, !hasInitRef.current);
+                setMeasureTick((v) => v + 1);
+              }
+            }}
+            style={[styles.glossyTabBtn, { paddingHorizontal: padH, paddingVertical: padV }]}
+          >
+            <Text
+              style={{
+                color: active ? (isDark ? BRAND : '#111827') : mutedColor,
+                fontWeight: active ? '800' : '600',
+                fontSize,
+              }}
+            >
+              {tb.label}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+
+  if (scrollable) {
+    return (
+      <ScrollView
+        ref={scrollRef}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={containerStyle}
+        contentContainerStyle={{ paddingHorizontal: 12, alignItems: 'center' }}
+      >
+        {innerRow}
+      </ScrollView>
+    );
+  }
+  return <View style={containerStyle}>{innerRow}</View>;
+}
+
 export default function ExploreScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ q?: string }>();
-  const { c } = useTheme();
+  const { c, isDark } = useTheme();
   const myUid = auth.currentUser?.uid || '';
   const tabFocused = useTabFocused(3);
   const isExploreFocused = tabFocused === null ? true : tabFocused === 3;
@@ -290,7 +425,6 @@ export default function ExploreScreen() {
       if (reqIdRef.current === currentId) setSearchLoading(false);
     }
   };
-    
   const openHashtagView = async (rawTag: string, sortOverride?: 'popular' | 'recent') => {
     const norm = rawTag.trim().toLowerCase().startsWith('#') ? rawTag.trim().toLowerCase() : `#${rawTag.trim().toLowerCase()}`;
     const useSort = sortOverride || tagSort;
@@ -349,6 +483,12 @@ export default function ExploreScreen() {
     if (allPlaces.length > 0 || (searchPlacesRes && searchPlacesRes.length > 0)) base.push({ key: 'places', label: 'Places' });
     return base;
   }, [allPlaces.length, searchPlacesRes]);
+
+  const feedTabItems = useMemo(() => [
+    { key: 'for_you' as ExploreFeedTab, label: t.forYou },
+    { key: 'trending' as ExploreFeedTab, label: t.trending },
+    { key: 'reels' as ExploreFeedTab, label: t.reels },
+  ], [t.forYou, t.trending, t.reels]);
 
   const clearAllInput = () => { setQueryText(''); setSubmittedQuery(''); setDrillMode(null); setSearchError(null); };
 
@@ -439,12 +579,19 @@ export default function ExploreScreen() {
         </ScrollView>
       ) : submittedQuery ? (
         <View style={{ flex: 1 }}>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={[styles.tabBar, { borderBottomColor: c.border }]} contentContainerStyle={{ paddingHorizontal: 12, gap: 18 }}>
-            {tabs.map((tb) => {
-              const active = activeTab === tb.key;
-              return <TouchableOpacity key={tb.key} onPress={() => setActiveTab(tb.key)} style={[styles.tabItem, active && { borderBottomColor: BRAND, borderBottomWidth: 2 }]}><Text style={{ color: active ? c.text : c.muted, fontWeight: active ? '800' : '600', fontSize: 14 }}>{tb.label}</Text></TouchableOpacity>;
-            })}
-          </ScrollView>
+          <GlossySlidingTabs
+            tabs={tabs}
+            activeKey={activeTab}
+            onSelect={(k) => setActiveTab(k)}
+            isDark={isDark}
+            mutedColor={c.muted}
+            scrollable
+            fontSize={13}
+            padH={14}
+            padV={7}
+            gap={8}
+            containerStyle={[styles.tabBar, { borderBottomColor: c.border }]}
+          />
           {searchLoading ? <View style={styles.center}><ActivityIndicator size="large" color={BRAND} /></View> : searchError ? (
             <View style={styles.center}><Text style={{ color: c.muted, marginBottom: 10 }}>{searchError}</Text><TouchableOpacity onPress={() => runSubmitSearch(submittedQuery)} style={[styles.retryBtn, { backgroundColor: BRAND }]}><Text style={{ color: BRAND_TEXT, fontWeight: '700' }}>Retry</Text></TouchableOpacity></View>
           ) : activeTab === 'channels' ? (
@@ -487,7 +634,7 @@ export default function ExploreScreen() {
               renderItem={({ item }) => <ExploreTile item={item} onPress={() => setSelectedPost(item)} />}
             />
           )}
-         </View>
+        </View>
       ) : exploreLoading ? (
         <ExploreSkeleton />
       ) : exploreError ? (
@@ -503,13 +650,19 @@ export default function ExploreScreen() {
           refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); loadInitialExplore(feedTab); }} tintColor={BRAND} />}
           ListHeaderComponent={
             <View style={{ paddingBottom: 8 }}>
-              <View style={{ flexDirection: 'row', gap: 8, paddingHorizontal: 12, paddingTop: 4 }}>
-                {([{ key: 'for_you', label: t.forYou }, { key: 'trending', label: t.trending }, { key: 'reels', label: t.reels }] as const).map((ft) => (
-                  <TouchableOpacity key={ft.key} onPress={() => setFeedTab(ft.key)} style={[styles.chip, { backgroundColor: feedTab === ft.key ? BRAND : c.input, borderColor: feedTab === ft.key ? BRAND : c.border }]}>
-                    <Text style={{ color: feedTab === ft.key ? BRAND_TEXT : c.text, fontWeight: '800', fontSize: 12 }}>{ft.label}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
+              <GlossySlidingTabs
+                tabs={feedTabItems}
+                activeKey={feedTab}
+                onSelect={(k) => setFeedTab(k)}
+                isDark={isDark}
+                mutedColor={c.muted}
+                fontSize={12}
+                padH={14}
+                padV={7}
+                gap={6}
+                containerStyle={{ paddingHorizontal: 12, paddingTop: 4 }}
+                contentStyle={{ backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.04)', borderRadius: 20, padding: 3, alignSelf: 'flex-start' }}
+              />
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ paddingHorizontal: 12, gap: 8, paddingVertical: 8 }}>
                 <TouchableOpacity onPress={() => setLiveOpen(true)} style={[styles.chip, { backgroundColor: '#EF4444', borderColor: '#EF4444', flexDirection: 'row', alignItems: 'center', gap: 4 }]}>
                   <Ionicons name="radio" size={14} color="#fff" /><Text style={{ color: '#fff', fontWeight: '800', fontSize: 12 }}>Live Now</Text>
@@ -562,8 +715,27 @@ const styles = StyleSheet.create({
   searchBarRow: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, paddingBottom: 8 },
   searchBox: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, gap: 8, height: 42 },
   input: { flex: 1, fontSize: 14, paddingVertical: 0 },
-  tabBar: { maxHeight: 42, borderBottomWidth: 1 },
+  tabBar: { maxHeight: 46, borderBottomWidth: 1, paddingVertical: 4 },
   tabItem: { paddingVertical: 10, paddingHorizontal: 4 },
+  glossyTrack: { position: 'relative', flexDirection: 'row', alignItems: 'center' },
+  glossyPill: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    borderRadius: 18,
+    borderWidth: 0.9,
+    overflow: 'hidden',
+  },
+  glossyPillSheen: {
+    position: 'absolute',
+    top: 1,
+    left: 5,
+    right: 5,
+    height: '44%',
+    borderRadius: 12,
+  },
+  glossyTabBtn: { zIndex: 1, justifyContent: 'center', alignItems: 'center' },
   secHead: { flexDirection: 'row', justifyContent: 'space-between', paddingHorizontal: 14, paddingBottom: 6 },
   sugRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingVertical: 10 },
   sugLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
