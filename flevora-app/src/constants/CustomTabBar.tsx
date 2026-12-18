@@ -1,5 +1,7 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
-import { View, TouchableOpacity, Image, Text, StyleSheet, Keyboard, Platform } from 'react-native';
+import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import {
+  View, TouchableOpacity, Image, Text, StyleSheet, Keyboard, Platform, Animated, LayoutChangeEvent,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect, Circle } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
@@ -25,7 +27,11 @@ interface CustomTabBarProps {
   avatar: string;
   unreadCount?: number;
   hidden?: boolean;
+  scrollPosition?: Animated.Value;
 }
+
+const TAB_COUNT = 5;
+const BAR_PAD_H = 8;
 
 function HomeIcon({ focused, color }: { focused: boolean; color: string }) {
   return (
@@ -111,10 +117,13 @@ export function CustomTabBar({
   avatar,
   unreadCount = 0,
   hidden = false,
+  scrollPosition,
 }: CustomTabBarProps) {
   const insets = useSafeAreaInsets();
   const { isDark } = useTheme();
   const [kbOpen, setKbOpen] = useState(false);
+  const [barWidth, setBarWidth] = useState(0);
+  const fallbackAnim = useRef(new Animated.Value(activeIndex)).current;
 
   useEffect(() => {
     const showEv = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
@@ -127,6 +136,17 @@ export function CustomTabBar({
     };
   }, []);
 
+  useEffect(() => {
+    if (!scrollPosition) {
+      Animated.spring(fallbackAnim, {
+        toValue: activeIndex,
+        useNativeDriver: true,
+        tension: 120,
+        friction: 14,
+      }).start();
+    }
+  }, [activeIndex, scrollPosition, fallbackAnim]);
+
   if (hidden || kbOpen) return null;
 
   const isReelsDark = isDark || activeIndex === 1;
@@ -136,12 +156,45 @@ export function CustomTabBar({
   const inactiveColor = isReelsDark ? '#D4D4D8' : '#262626';
   const cutoutColor = isReelsDark ? '#121214' : '#FFFFFF';
 
+  // Flevora Lemon Green (#D9FF36) glossy active capsule
+  const glossyBg = isReelsDark ? 'rgba(217, 255, 54, 0.24)' : 'rgba(217, 255, 54, 0.38)';
+  const glossyBorder = isReelsDark ? 'rgba(217, 255, 54, 0.48)' : 'rgba(155, 205, 0, 0.48)';
+  const glossySheen = isReelsDark ? 'rgba(255, 255, 255, 0.20)' : 'rgba(255, 255, 255, 0.68)';
+
+  const innerWidth = Math.max(0, barWidth - BAR_PAD_H * 2);
+  const tabWidth = innerWidth / TAB_COUNT;
+  const anim = scrollPosition || fallbackAnim;
+
+  const translateX = anim.interpolate({
+    inputRange: [0, TAB_COUNT - 1],
+    outputRange: [0, tabWidth * (TAB_COUNT - 1)],
+    extrapolate: 'clamp',
+  });
+
+  const stretchX = anim.interpolate({
+    inputRange: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4],
+    outputRange: [1, 1.18, 1, 1.18, 1, 1.18, 1, 1.18, 1],
+    extrapolate: 'clamp',
+  });
+
+  const compressY = anim.interpolate({
+    inputRange: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4],
+    outputRange: [1, 0.96, 1, 0.96, 1, 0.96, 1, 0.96, 1],
+    extrapolate: 'clamp',
+  });
+
+  const handleBarLayout = (e: LayoutChangeEvent) => {
+    const w = e.nativeEvent.layout.width;
+    if (w > 0 && Math.abs(w - barWidth) > 0.5) setBarWidth(w);
+  };
+
   return (
     <View
       pointerEvents="box-none"
       style={[styles.wrapper, { bottom: Math.max(insets.bottom, 8) + 6 }]}
     >
       <View
+        onLayout={handleBarLayout}
         style={[
           styles.pill,
           {
@@ -150,6 +203,31 @@ export function CustomTabBar({
           },
         ]}
       >
+        {tabWidth > 0 && (
+          <Animated.View
+            pointerEvents="none"
+            style={[
+              styles.glossySlot,
+              {
+                width: tabWidth,
+                transform: [{ translateX }, { scaleX: stretchX }, { scaleY: compressY }],
+              },
+            ]}
+          >
+            <View
+              style={[
+                styles.glossyCapsule,
+                {
+                  backgroundColor: glossyBg,
+                  borderColor: glossyBorder,
+                },
+              ]}
+            >
+              <View style={[styles.glossySheen, { backgroundColor: glossySheen }]} />
+            </View>
+          </Animated.View>
+        )}
+
         <TouchableOpacity
           activeOpacity={0.75}
           onPress={() => onSelectTab(0)}
@@ -240,18 +318,42 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-around',
-    paddingHorizontal: 8,
+    paddingHorizontal: BAR_PAD_H,
+    overflow: 'hidden',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.14,
     shadowRadius: 14,
     elevation: 10,
   },
+  glossySlot: {
+    position: 'absolute',
+    left: BAR_PAD_H,
+    top: 6,
+    bottom: 6,
+    paddingHorizontal: 5,
+    zIndex: 0,
+  },
+  glossyCapsule: {
+    flex: 1,
+    borderRadius: 21,
+    borderWidth: 0.9,
+    overflow: 'hidden',
+  },
+  glossySheen: {
+    position: 'absolute',
+    top: 1,
+    left: 6,
+    right: 6,
+    height: '42%',
+    borderRadius: 12,
+  },
   tabBtn: {
     flex: 1,
     height: '100%',
     justifyContent: 'center',
     alignItems: 'center',
+    zIndex: 1,
   },
   iconWrap: {
     position: 'relative',
