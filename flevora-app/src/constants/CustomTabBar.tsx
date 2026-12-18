@@ -1,16 +1,21 @@
-import React, { createContext, useContext } from 'react';
-import { View, TouchableOpacity, Image, Text, StyleSheet } from 'react-native';
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import { View, TouchableOpacity, Image, Text, StyleSheet, Keyboard, Platform } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Rect, Circle } from 'react-native-svg';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from './theme';
 
 export const TabFocusContext = createContext<number | null>(null);
+export const TabBarHiddenContext = createContext<(hidden: boolean) => void>(() => {});
 
 export function useTabFocused(tabIndex: number): boolean | null {
   const active = useContext(TabFocusContext);
   if (active === null) return null;
   return active === tabIndex;
+}
+
+export function useSetTabBarHidden() {
+  return useContext(TabBarHiddenContext);
 }
 
 interface CustomTabBarProps {
@@ -19,6 +24,7 @@ interface CustomTabBarProps {
   onLongPressProfile: () => void;
   avatar: string;
   unreadCount?: number;
+  hidden?: boolean;
 }
 
 function HomeIcon({ focused, color }: { focused: boolean; color: string }) {
@@ -104,15 +110,31 @@ export function CustomTabBar({
   onLongPressProfile,
   avatar,
   unreadCount = 0,
+  hidden = false,
 }: CustomTabBarProps) {
   const insets = useSafeAreaInsets();
   const { isDark } = useTheme();
+  const [kbOpen, setKbOpen] = useState(false);
 
-  const pillBg = isDark ? 'rgba(28, 28, 30, 0.96)' : 'rgba(255, 255, 255, 0.97)';
-  const pillBorder = isDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 0, 0, 0.08)';
-  const activeColor = isDark ? '#FFFFFF' : '#111111';
-  const inactiveColor = isDark ? '#D4D4D8' : '#262626';
-  const cutoutColor = isDark ? '#1C1C1E' : '#FFFFFF';
+  useEffect(() => {
+    const showEv = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEv = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const s1 = Keyboard.addListener(showEv, () => setKbOpen(true));
+    const s2 = Keyboard.addListener(hideEv, () => setKbOpen(false));
+    return () => {
+      s1.remove();
+      s2.remove();
+    };
+  }, []);
+
+  if (hidden || kbOpen) return null;
+
+  const isReelsDark = isDark || activeIndex === 1;
+  const pillBg = isReelsDark ? 'rgba(18, 18, 20, 0.96)' : 'rgba(255, 255, 255, 0.97)';
+  const pillBorder = isReelsDark ? 'rgba(255, 255, 255, 0.14)' : 'rgba(0, 0, 0, 0.08)';
+  const activeColor = isReelsDark ? '#FFFFFF' : '#111111';
+  const inactiveColor = isReelsDark ? '#D4D4D8' : '#262626';
+  const cutoutColor = isReelsDark ? '#121214' : '#FFFFFF';
 
   return (
     <View
