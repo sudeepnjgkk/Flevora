@@ -337,6 +337,16 @@ const ReelItem = React.memo(function ReelItem({
     return () => { try { musicPlayer.pause(); } catch {} };
   }, [songUrl, songStart, focused, appActive, active, paused, muted, autoplayAllowed, manualStarted, autoScroll]);
 
+  const keepVideoPlayingIfNeeded = () => {
+    const pb = playbackRef.current;
+    if (shouldMountPlayer && player && pb.focused && pb.appActive && pb.active && !pb.paused && (pb.autoplayAllowed || pb.manualStarted)) {
+      try {
+        player.muted = pb.origMuted ? true : pb.muted;
+        if (!player.playing) player.play();
+      } catch {}
+    }
+  };
+
   const isOwner = !!uid && item.uid === uid;
   const following = Array.isArray(me?.following) && me.following.includes(item.uid);
   const isInterested = Array.isArray(me?.interestedPosts) && me.interestedPosts.includes(item.id);
@@ -350,6 +360,7 @@ const ReelItem = React.memo(function ReelItem({
     if (screenLocked || likeBusyRef.current) return;
     const prevCount = likeCount;
     likeBusyRef.current = true;
+    keepVideoPlayingIfNeeded();
     try {
       await togglePostLike({
         post: item,
@@ -357,14 +368,23 @@ const ReelItem = React.memo(function ReelItem({
         me,
         targetUser: owner,
         forceLike,
-        onOptimistic: (nextLiked) => { setLiked(nextLiked); setLikeCount(Math.max(0, prevCount + (nextLiked ? 1 : -1))); },
-        onRollback: (wasLiked) => { setLiked(wasLiked); setLikeCount(prevCount); },
+        onOptimistic: (nextLiked) => {
+          setLiked(nextLiked);
+          setLikeCount(Math.max(0, prevCount + (nextLiked ? 1 : -1)));
+          keepVideoPlayingIfNeeded();
+        },
+        onRollback: (wasLiked) => {
+          setLiked(wasLiked);
+          setLikeCount(prevCount);
+          keepVideoPlayingIfNeeded();
+        },
       });
     } finally {
       likeBusyRef.current = false;
+      keepVideoPlayingIfNeeded();
     }
   };
-    const toggleRepost = async () => {
+  const toggleRepost = async () => {
     if (!uid || screenLocked) return;
     if (item.allowRepost === false && !isOwner) return Alert.alert('Disabled', 'Reposting is turned off for this Reel.');
     const next = !reposted; setReposted(next); setRepostCount((c) => Math.max(0, c + (next ? 1 : -1)));
