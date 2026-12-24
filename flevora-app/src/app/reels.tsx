@@ -71,6 +71,34 @@ const ReelVideoSurface = React.memo(function ReelVideoSurface({
   );
 });
 
+const ReelBgAudio = React.memo(function ReelBgAudio({
+  songUrl,
+  songStart,
+  loop,
+}: {
+  songUrl: string;
+  songStart: number;
+  loop: boolean;
+}) {
+  const musicPlayer = useAudioPlayer(songUrl ? { uri: songUrl } : null);
+
+  useEffect(() => {
+    if (!songUrl || !musicPlayer) return;
+    try {
+      musicPlayer.loop = loop;
+      if (songStart > 0) {
+        try { musicPlayer.seekTo(songStart); } catch {}
+      }
+      musicPlayer.play();
+    } catch {}
+    return () => {
+      try { musicPlayer.pause(); } catch {}
+    };
+  }, [musicPlayer, songUrl, songStart, loop]);
+
+  return null;
+});
+
 const ReelItem = React.memo(function ReelItem({
   item, reelHeight, active, isNext, focused, appActive, autoplayAllowed, preferLite, lowerQualityPreviews,
   muted, onToggleMute, tapToPlayLabel, videoFailedLabel, retryLabel, me, owner, getUsersMap, autoScroll, onToggleAutoScroll, onNextReel,
@@ -117,7 +145,10 @@ const ReelItem = React.memo(function ReelItem({
   const viewedRef = useRef(false);
   const likeBusyRef = useRef(false);
   const likeResumeGuardRef = useRef(0);
-  const musicPlayingRef = useRef(false);
+  const likeTimersRef = useRef<any[]>([]);
+  const mountedRef = useRef(true);
+  const isDraggingRef = useRef(isDragging);
+  isDraggingRef.current = isDragging;
   const durationRef = useRef(duration);
   durationRef.current = duration;
   const playbackRef = useRef({ active, focused, appActive, paused, autoplayAllowed, manualStarted, origMuted: false, muted });
@@ -135,6 +166,10 @@ const ReelItem = React.memo(function ReelItem({
     mediaUri && focused && appActive && ((active && (autoplayAllowed || manualStarted)) || (isNext && autoplayAllowed))
   );
 
+  const shouldPlaySong = Boolean(
+    songUrl && focused && appActive && active && !paused && !muted && (autoplayAllowed || manualStarted)
+  );
+
   const player = useVideoPlayer(shouldMountPlayer ? mediaUri : '', (p) => {
     p.loop = !autoScroll;
     p.preservesPitch = true;
@@ -142,10 +177,14 @@ const ReelItem = React.memo(function ReelItem({
     p.muted = (active && !origMuted) ? muted : true;
   });
 
-  const musicPlayer = useAudioPlayer('');
-
   useEffect(() => {
+    mountedRef.current = true;
     setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
+    return () => {
+      mountedRef.current = false;
+      likeTimersRef.current.forEach((t) => clearTimeout(t));
+      likeTimersRef.current = [];
+    };
   }, []);
 
   useEffect(() => {
@@ -255,6 +294,7 @@ const ReelItem = React.memo(function ReelItem({
   }, [me?.savedPosts, item.id]);
 
   const keepVideoPlayingIfNeeded = useCallback(() => {
+    if (!mountedRef.current) return;
     const pb = playbackRef.current;
     if (shouldMountPlayer && player && pb.focused && pb.appActive && pb.active && !pb.paused && (pb.autoplayAllowed || pb.manualStarted)) {
       try {
@@ -263,6 +303,18 @@ const ReelItem = React.memo(function ReelItem({
       } catch {}
     }
   }, [shouldMountPlayer, player]);
+
+  const scheduleKeepPlaying = useCallback(() => {
+    keepVideoPlayingIfNeeded();
+    requestAnimationFrame(() => keepVideoPlayingIfNeeded());
+    const t1 = setTimeout(() => {
+      if (Date.now() <= likeResumeGuardRef.current) keepVideoPlayingIfNeeded();
+    }, 60);
+    const t2 = setTimeout(() => {
+      if (Date.now() <= likeResumeGuardRef.current) keepVideoPlayingIfNeeded();
+    }, 220);
+    likeTimersRef.current.push(t1, t2);
+  }, [keepVideoPlayingIfNeeded]);
 
   useEffect(() => {
     if (!shouldMountPlayer || typeof player?.addListener !== 'function') return;
@@ -289,7 +341,7 @@ const ReelItem = React.memo(function ReelItem({
     const s2 = player.addListener('timeUpdate', ({ currentTime }) => {
       const dur = (player.duration && player.duration > 0 ? player.duration : Number(item.duration)) || 1;
       if (dur > 1 && dur !== durationRef.current) setDuration(dur);
-      if (!isDragging) setProgressRatio(Math.min(1, Math.max(0, currentTime / dur)));
+      if (!isDraggingRef.current) setProgressRatio(Math.min(1, Math.max(0, currentTime / dur)));
       if (!viewedRef.current && currentTime >= 2 && active && focused && appActive && typeof recordDeduplicatedReelView === 'function') {
         viewedRef.current = true;
         recordDeduplicatedReelView(item.id, uid, item.uid);
@@ -301,7 +353,7 @@ const ReelItem = React.memo(function ReelItem({
       }
     });
     return () => { s1?.remove?.(); s2?.remove?.(); s3?.remove?.(); };
-  }, [player, shouldMountPlayer, active, focused, appActive, item.id, item.uid, item.duration, uid, baseSpeed, rawMediaUri, isDragging, keepVideoPlayingIfNeeded]);
+  }, [player, shouldMountPlayer, active, focused, appActive, item.id, item.uid, item.duration, uid, baseSpeed, rawMediaUri, keepVideoPlayingIfNeeded]);
 
   useEffect(() => {
     if (!active || !focused || !appActive || paused) {
@@ -339,29 +391,133 @@ const ReelItem = React.memo(function ReelItem({
     }
   }, [shouldMountPlayer, focused, appActive, active, isNext, paused, origMuted, muted, autoplayAllowed, manualStarted, player, rawMediaUri]);
 
+  const isOwner = !!uid && item.uid === uid;
+  const following = Array.isArray(me?.following) && me.following.includes(item.uid);
+  const isInterested = Array.isArray(me?.interestedPosts) && me.interestedPosts.includes(item.id);
+  const myThought = item.repostThoughts?.[uid] || '';
+  const myAv = me?.photoUrl || me?.avatar || '';
+  const ownerAv = owner?.photoUrl || owner?.avatar || item.avatar || '';
+  const audioMeta = typeof getAudioMeta === 'function' ? getAudioMeta(item, owner) : { title: 'Original Audio', artist: owner?.username || 'creator' };
+  const filterPreset = Array.isArray(REEL_FILTERS) ? REEL_FILTERS.find((f) => f.name === item.filter) : undefined;
+onPanResponderTerminate: () => setIsDragging(false),
+      }),
+    [player]
+  );
+
   useEffect(() => {
-    const shouldPlaySong = Boolean(songUrl && focused && appActive && active && !paused && !muted && (autoplayAllowed || manualStarted));
-    if (!shouldPlaySong) {
-      if (musicPlayingRef.current) {
-        musicPlayingRef.current = false;
-        try { musicPlayer.pause(); } catch {}
-      }
-      return;
+    if (!active) setManualStarted(false);
+  }, [active]);
+
+  useEffect(() => {
+    if (!likeBusyRef.current) {
+      setLiked(Array.isArray(item.likes) && item.likes.includes(uid));
+      setLikeCount(Array.isArray(item.likes) ? item.likes.length : 0);
     }
-    try {
-      musicPlayingRef.current = true;
-      musicPlayer.replace({ uri: songUrl });
-      musicPlayer.loop = !autoScroll;
-      if (songStart > 0) { try { musicPlayer.seekTo(songStart); } catch {} }
-      musicPlayer.play();
-    } catch {}
-    return () => {
-      if (musicPlayingRef.current) {
-        musicPlayingRef.current = false;
-        try { musicPlayer.pause(); } catch {}
+    setReposted(Array.isArray(item.reposts) && item.reposts.includes(uid));
+    setRepostCount(Array.isArray(item.reposts) ? item.reposts.length : 0);
+  }, [item.likes, item.reposts, uid]);
+
+  useEffect(() => {
+    setSaved(Array.isArray(me?.savedPosts) && me.savedPosts.includes(item.id));
+  }, [me?.savedPosts, item.id]);
+
+  const keepVideoPlayingIfNeeded = useCallback(() => {
+    if (!mountedRef.current) return;
+    const pb = playbackRef.current;
+    if (shouldMountPlayer && player && pb.focused && pb.appActive && pb.active && !pb.paused && (pb.autoplayAllowed || pb.manualStarted)) {
+      try {
+        player.muted = pb.origMuted ? true : pb.muted;
+        if (!player.playing) player.play();
+      } catch {}
+    }
+  }, [shouldMountPlayer, player]);
+
+  const scheduleKeepPlaying = useCallback(() => {
+    keepVideoPlayingIfNeeded();
+    requestAnimationFrame(() => keepVideoPlayingIfNeeded());
+    const t1 = setTimeout(() => {
+      if (Date.now() <= likeResumeGuardRef.current) keepVideoPlayingIfNeeded();
+    }, 60);
+    const t2 = setTimeout(() => {
+      if (Date.now() <= likeResumeGuardRef.current) keepVideoPlayingIfNeeded();
+    }, 220);
+    likeTimersRef.current.push(t1, t2);
+  }, [keepVideoPlayingIfNeeded]);
+
+  useEffect(() => {
+    if (!shouldMountPlayer || typeof player?.addListener !== 'function') return;
+    const s1 = player.addListener('statusChange', ({ status }) => {
+      setBuffering(status === 'loading');
+      setVideoErr(status === 'error');
+      if (status === 'readyToPlay') {
+        if (player.duration && player.duration > 0) setDuration(player.duration);
+        const pb = playbackRef.current;
+        if (pb.focused && pb.appActive && pb.active && !pb.paused && (pb.autoplayAllowed || pb.manualStarted)) {
+          try {
+            player.muted = pb.origMuted ? true : pb.muted;
+            player.play();
+          } catch {}
+        }
+        trackVideoPreloadState(rawMediaUri, pb.active ? 'playing' : 'ready');
+      } else if (status === 'error') {
+        trackVideoPreloadState(rawMediaUri, 'failed');
+        setHold2x(false);
+        setLocked2x(false);
+        setSpeed(baseSpeed);
       }
-    };
-  }, [songUrl, songStart, focused, appActive, active, paused, muted, autoplayAllowed, manualStarted, autoScroll]);
+    });
+    const s2 = player.addListener('timeUpdate', ({ currentTime }) => {
+      const dur = (player.duration && player.duration > 0 ? player.duration : Number(item.duration)) || 1;
+      if (dur > 1 && dur !== durationRef.current) setDuration(dur);
+      if (!isDraggingRef.current) setProgressRatio(Math.min(1, Math.max(0, currentTime / dur)));
+      if (!viewedRef.current && currentTime >= 2 && active && focused && appActive && typeof recordDeduplicatedReelView === 'function') {
+        viewedRef.current = true;
+        recordDeduplicatedReelView(item.id, uid, item.uid);
+      }
+    });
+    const s3 = player.addListener('playingChange', ({ isPlaying }) => {
+      if (!isPlaying && Date.now() < likeResumeGuardRef.current) {
+        keepVideoPlayingIfNeeded();
+      }
+    });
+    return () => { s1?.remove?.(); s2?.remove?.(); s3?.remove?.(); };
+  }, [player, shouldMountPlayer, active, focused, appActive, item.id, item.uid, item.duration, uid, baseSpeed, rawMediaUri, keepVideoPlayingIfNeeded]);
+
+  useEffect(() => {
+    if (!active || !focused || !appActive || paused) {
+      if (holdTimer.current) clearTimeout(holdTimer.current);
+      holdingRef.current = false;
+      slideReadyRef.current = false;
+      setSlideLockReady(false);
+      setHold2x(false);
+      setLocked2x(false);
+      setSpeed(baseSpeed);
+      if (!active) setScreenLocked(false);
+    }
+  }, [active, focused, appActive, paused, baseSpeed]);
+
+  useEffect(() => { if (shouldMountPlayer && player) player.loop = !autoScroll; }, [shouldMountPlayer, autoScroll, player]);
+  useEffect(() => { if (shouldMountPlayer && player) player.playbackRate = (hold2x || locked2x) ? 2 : speed; }, [shouldMountPlayer, speed, hold2x, locked2x, player]);
+  useEffect(() => { if (shouldMountPlayer && player) player.muted = (active && !origMuted) ? muted : true; }, [shouldMountPlayer, active, origMuted, muted, player]);
+  useEffect(() => {
+    if (!shouldMountPlayer || !autoScroll || !active || !focused || typeof player?.addListener !== 'function') return;
+    const sub = player.addListener('playToEnd', () => onNextReel?.(item.id));
+    return () => sub?.remove?.();
+  }, [shouldMountPlayer, autoScroll, active, focused, player, item.id]);
+
+  useEffect(() => {
+    if (!shouldMountPlayer || !player) return;
+    if (focused && appActive && active && !paused && (autoplayAllowed || manualStarted)) {
+      trackVideoPreloadState(rawMediaUri, 'playing');
+      player.muted = origMuted ? true : muted;
+      player.play();
+    } else {
+      if (isNext && autoplayAllowed) trackVideoPreloadState(rawMediaUri, 'preloading');
+      else trackVideoPreloadState(rawMediaUri, 'paused');
+      player.muted = true;
+      player.pause();
+    }
+  }, [shouldMountPlayer, focused, appActive, active, isNext, paused, origMuted, muted, autoplayAllowed, manualStarted, player, rawMediaUri]);
 
   const isOwner = !!uid && item.uid === uid;
   const following = Array.isArray(me?.following) && me.following.includes(item.uid);
@@ -376,9 +532,8 @@ const ReelItem = React.memo(function ReelItem({
     if (screenLocked || likeBusyRef.current) return;
     const prevCount = likeCount;
     likeBusyRef.current = true;
-    likeResumeGuardRef.current = Date.now() + 700;
-    keepVideoPlayingIfNeeded();
-    requestAnimationFrame(() => keepVideoPlayingIfNeeded());
+    likeResumeGuardRef.current = Date.now() + 800;
+    scheduleKeepPlaying();
     try {
       await togglePostLike({
         post: item,
@@ -389,19 +544,18 @@ const ReelItem = React.memo(function ReelItem({
         onOptimistic: (nextLiked) => {
           setLiked(nextLiked);
           setLikeCount(Math.max(0, prevCount + (nextLiked ? 1 : -1)));
-          keepVideoPlayingIfNeeded();
+          scheduleKeepPlaying();
         },
         onRollback: (wasLiked) => {
           setLiked(wasLiked);
           setLikeCount(prevCount);
-          keepVideoPlayingIfNeeded();
+          scheduleKeepPlaying();
         },
       });
     } finally {
       likeBusyRef.current = false;
-      likeResumeGuardRef.current = Date.now() + 350;
-      keepVideoPlayingIfNeeded();
-      requestAnimationFrame(() => keepVideoPlayingIfNeeded());
+      likeResumeGuardRef.current = Date.now() + 450;
+      scheduleKeepPlaying();
     }
   };
   const toggleRepost = async () => {
@@ -496,7 +650,10 @@ const ReelItem = React.memo(function ReelItem({
         filterPreset={filterPreset}
       />
 
-      <DoubleTapHeartOverlay
+      {shouldPlaySong && (
+        <ReelBgAudio songUrl={songUrl} songStart={songStart} loop={!autoScroll} />
+      )}
+            <DoubleTapHeartOverlay
         onDoubleTap={() => {
           if (screenLocked) return;
           if (!autoplayAllowed && !manualStarted) {
