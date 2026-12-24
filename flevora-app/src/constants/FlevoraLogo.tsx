@@ -1,6 +1,6 @@
 import React from 'react';
 import { Image, StyleSheet, Text, View } from 'react-native';
-import { NEON, useTheme } from './theme';
+import { BRAND, useTheme } from './theme';
 
 export function FlevoraLogo({ size = 36, showText = false }: { size?: number; showText?: boolean }) {
   const { c } = useTheme();
@@ -8,9 +8,7 @@ export function FlevoraLogo({ size = 36, showText = false }: { size?: number; sh
 
   return (
     <View style={s.row}>
-      <View style={[s.glowWrap, { width:
-
- size, height: size, borderRadius: radius, shadowColor: NEON.magenta }]}>
+      <View style={[s.glowWrap, { width: size, height: size, borderRadius: radius, shadowColor: BRAND }]}>
         <View style={{ width: size, height: size, borderRadius: radius, overflow: 'hidden' }}>
           <Image source={require('../../assets/images/1000197996-rounded-433-433-433-433px.png')} style={{ width: size, height: size }} resizeMode="cover" />
         </View>
