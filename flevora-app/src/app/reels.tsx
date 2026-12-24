@@ -116,6 +116,8 @@ const ReelItem = React.memo(function ReelItem({
 
   const viewedRef = useRef(false);
   const likeBusyRef = useRef(false);
+  const likeResumeGuardRef = useRef(0);
+  const musicPlayingRef = useRef(false);
   const durationRef = useRef(duration);
   durationRef.current = duration;
   const playbackRef = useRef({ active, focused, appActive, paused, autoplayAllowed, manualStarted, origMuted: false, muted });
@@ -252,6 +254,16 @@ const ReelItem = React.memo(function ReelItem({
     setSaved(Array.isArray(me?.savedPosts) && me.savedPosts.includes(item.id));
   }, [me?.savedPosts, item.id]);
 
+  const keepVideoPlayingIfNeeded = useCallback(() => {
+    const pb = playbackRef.current;
+    if (shouldMountPlayer && player && pb.focused && pb.appActive && pb.active && !pb.paused && (pb.autoplayAllowed || pb.manualStarted)) {
+      try {
+        player.muted = pb.origMuted ? true : pb.muted;
+        if (!player.playing) player.play();
+      } catch {}
+    }
+  }, [shouldMountPlayer, player]);
+
   useEffect(() => {
     if (!shouldMountPlayer || typeof player?.addListener !== 'function') return;
     const s1 = player.addListener('statusChange', ({ status }) => {
@@ -283,8 +295,13 @@ const ReelItem = React.memo(function ReelItem({
         recordDeduplicatedReelView(item.id, uid, item.uid);
       }
     });
-    return () => { s1?.remove?.(); s2?.remove?.(); };
-  }, [player, shouldMountPlayer, active, focused, appActive, item.id, item.uid, item.duration, uid, baseSpeed, rawMediaUri, isDragging]);
+    const s3 = player.addListener('playingChange', ({ isPlaying }) => {
+      if (!isPlaying && Date.now() < likeResumeGuardRef.current) {
+        keepVideoPlayingIfNeeded();
+      }
+    });
+    return () => { s1?.remove?.(); s2?.remove?.(); s3?.remove?.(); };
+  }, [player, shouldMountPlayer, active, focused, appActive, item.id, item.uid, item.duration, uid, baseSpeed, rawMediaUri, isDragging, keepVideoPlayingIfNeeded]);
 
   useEffect(() => {
     if (!active || !focused || !appActive || paused) {
@@ -325,27 +342,26 @@ const ReelItem = React.memo(function ReelItem({
   useEffect(() => {
     const shouldPlaySong = Boolean(songUrl && focused && appActive && active && !paused && !muted && (autoplayAllowed || manualStarted));
     if (!shouldPlaySong) {
-      try { musicPlayer.pause(); } catch {}
+      if (musicPlayingRef.current) {
+        musicPlayingRef.current = false;
+        try { musicPlayer.pause(); } catch {}
+      }
       return;
     }
     try {
+      musicPlayingRef.current = true;
       musicPlayer.replace({ uri: songUrl });
       musicPlayer.loop = !autoScroll;
       if (songStart > 0) { try { musicPlayer.seekTo(songStart); } catch {} }
       musicPlayer.play();
     } catch {}
-    return () => { try { musicPlayer.pause(); } catch {} };
+    return () => {
+      if (musicPlayingRef.current) {
+        musicPlayingRef.current = false;
+        try { musicPlayer.pause(); } catch {}
+      }
+    };
   }, [songUrl, songStart, focused, appActive, active, paused, muted, autoplayAllowed, manualStarted, autoScroll]);
-
-  const keepVideoPlayingIfNeeded = () => {
-    const pb = playbackRef.current;
-    if (shouldMountPlayer && player && pb.focused && pb.appActive && pb.active && !pb.paused && (pb.autoplayAllowed || pb.manualStarted)) {
-      try {
-        player.muted = pb.origMuted ? true : pb.muted;
-        if (!player.playing) player.play();
-      } catch {}
-    }
-  };
 
   const isOwner = !!uid && item.uid === uid;
   const following = Array.isArray(me?.following) && me.following.includes(item.uid);
@@ -360,7 +376,9 @@ const ReelItem = React.memo(function ReelItem({
     if (screenLocked || likeBusyRef.current) return;
     const prevCount = likeCount;
     likeBusyRef.current = true;
+    likeResumeGuardRef.current = Date.now() + 700;
     keepVideoPlayingIfNeeded();
+    requestAnimationFrame(() => keepVideoPlayingIfNeeded());
     try {
       await togglePostLike({
         post: item,
@@ -381,7 +399,9 @@ const ReelItem = React.memo(function ReelItem({
       });
     } finally {
       likeBusyRef.current = false;
+      likeResumeGuardRef.current = Date.now() + 350;
       keepVideoPlayingIfNeeded();
+      requestAnimationFrame(() => keepVideoPlayingIfNeeded());
     }
   };
   const toggleRepost = async () => {
@@ -488,6 +508,7 @@ const ReelItem = React.memo(function ReelItem({
         }}
         onSingleTap={() => {
           if (screenLocked) return;
+          if (Date.now() < likeResumeGuardRef.current) return;
           if (!autoplayAllowed && !manualStarted) {
             setManualStarted(true);
             setPaused(false);
