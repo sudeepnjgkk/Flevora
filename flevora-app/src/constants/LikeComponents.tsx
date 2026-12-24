@@ -67,7 +67,8 @@ export function AnimatedLikeButton({
     AccessibilityInfo.isReduceMotionEnabled().then(setReduceMotion).catch(() => {});
   }, []);
 
-  const triggerPress = () => {
+  const triggerPress = (e?: GestureResponderEvent) => {
+    e?.stopPropagation?.();
     if (!reduceMotion) {
       scale.setValue(liked ? 0.78 : 0.7);
       Animated.sequence([
@@ -202,7 +203,7 @@ export function DoubleTapHeartOverlay({
     const now = Date.now();
     const { locationX, locationY } = e.nativeEvent;
 
-    if (now - lastTapRef.current < 320 || now - lastDoubleTapRef.current < 260) {
+    if (now - lastTapRef.current < 320 || now - lastDoubleTapRef.current < 280) {
       if (timerRef.current) {
         clearTimeout(timerRef.current);
         timerRef.current = null;
@@ -214,9 +215,10 @@ export function DoubleTapHeartOverlay({
     } else {
       lastTapRef.current = now;
       if (onSingleTap) {
+        if (timerRef.current) clearTimeout(timerRef.current);
         timerRef.current = setTimeout(() => {
           timerRef.current = null;
-          if (Date.now() - lastDoubleTapRef.current < 380) return;
+          if (Date.now() - lastDoubleTapRef.current < 480) return;
           onSingleTap();
         }, 320);
       }
