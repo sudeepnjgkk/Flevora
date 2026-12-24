@@ -9,8 +9,9 @@ import * as WebBrowser from 'expo-web-browser';
 import * as AuthSession from 'expo-auth-session';
 import * as Google from 'expo-auth-session/providers/google';
 import * as Notifications from 'expo-notifications';
+import * as SplashScreen from 'expo-splash-screen';
 import {
-  View, StyleSheet, ActivityIndicator, Alert, AppState, BackHandler, Animated,
+  View, StyleSheet, Alert, AppState, BackHandler, Animated,
 } from 'react-native';
 import {
   onAuthStateChanged, signOut, GoogleAuthProvider, signInWithCredential, User,
@@ -31,6 +32,7 @@ import { DmCallOverlayModal } from '../constants/DmCallOverlayModal';
 import { AccountSwitcherModal } from '../constants/AccountSwitcherModal';
 import { CustomTabBar, TabBarHiddenContext, TabFocusContext } from '../constants/CustomTabBar';
 import { FlevoraAlertHost } from '../constants/FlevoraAlertHost';
+import { FlevoraAnimatedSplash } from '../constants/FlevoraAnimatedSplash';
 import {
   SavedAccountEntry, SwitchIntent, getPendingSwitchIntent, loadSavedAccounts,
   setPendingSwitchIntent, upsertSavedAccount,
@@ -61,6 +63,7 @@ function AppContent() {
   const [avatar, setAvatar] = useState('');
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
+  const [splashDone, setSplashDone] = useState(false);
   const [pushPromptOpen, setPushPromptOpen] = useState(false);
   const [incomingCall, setIncomingCall] = useState<any>(null);
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -76,6 +79,10 @@ function AppContent() {
   const routeIdx = SWIPE_TABS.indexOf(pathname as any);
   const isSubRoute = routeIdx === -1;
   const isReelsActive = !isSubRoute && activeTab === 1;
+
+  useEffect(() => {
+    SplashScreen.hideAsync().catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (routeIdx > 0 && routeIdx !== activeTab) {
@@ -245,75 +252,83 @@ function AppContent() {
     return () => { uUser(); uCalls(); };
   }, [user]);
 
-  if (loading) return <View style={[styles.center, { backgroundColor: c.background }]}><ActivityIndicator size="large" color={BRAND} /></View>;
-  if (!user) {
-    return (
-      <AuthScreen
-        onGoogle={() => promptAsync()}
-        googleDisabled={!request}
-        initialEmail={switchIntent?.targetEmail || ''}
-        switchingToUsername={switchIntent?.targetUsername || ''}
-        savedAccounts={savedAccounts}
-        onSelectSavedAccount={(acc) => setSwitchIntent({
-          mode: 'switch', targetUid: acc.uid, targetEmail: acc.email, targetUsername: acc.username, provider: acc.provider,
-        })}
-      />
-    );
-  }
-
   return (
-    <TabBarHiddenContext.Provider value={setTabBarHidden}>
-      <TabFocusContext.Provider value={isSubRoute ? -1 : activeTab}>
-        <StatusBar style={isReelsActive ? 'light' : 'auto'} backgroundColor={isReelsActive ? '#000000' : 'transparent'} />
-        <View style={[styles.root, { backgroundColor: isReelsActive ? '#000000' : c.background }]}>
-          <PagerView
-            key={user.uid}
-            ref={pagerRef}
-            style={[styles.pager, isSubRoute && styles.hidden]}
-            initialPage={0}
-            offscreenPageLimit={2}
-            overdrag={true}
-            scrollEnabled={!tabBarHidden}
-            onPageScroll={(e) => {
-              const { position, offset } = e.nativeEvent;
-              scrollPosition.setValue(position + offset);
-            }}
-            onPageSelected={(e) => {
-              setActiveTab(e.nativeEvent.position);
-              scrollPosition.setValue(e.nativeEvent.position);
-            }}
-          >
-            <View key="tab-0" style={styles.page}><HomeScreen /></View>
-            <View key="tab-1" style={styles.page}><ReelsScreen /></View>
-            <View key="tab-2" style={styles.page}><MessagesScreen /></View>
-            <View key="tab-3" style={styles.page}><ExploreScreen /></View>
-            <View key="tab-4" style={styles.page}><ProfileScreen /></View>
-          </PagerView>
+    <View style={[styles.root, { backgroundColor: loading ? BRAND : (isReelsActive ? '#000000' : c.background) }]}>
+      {!loading && !user && (
+        <AuthScreen
+          onGoogle={() => promptAsync()}
+          googleDisabled={!request}
+          initialEmail={switchIntent?.targetEmail || ''}
+          switchingToUsername={switchIntent?.targetUsername || ''}
+          savedAccounts={savedAccounts}
+          onSelectSavedAccount={(acc) => setSwitchIntent({
+            mode: 'switch', targetUid: acc.uid, targetEmail: acc.email, targetUsername: acc.username, provider: acc.provider,
+          })}
+        />
+      )}
 
-          {!isSubRoute && (
-            <CustomTabBar
-              activeIndex={activeTab}
-              onSelectTab={handleSelectTab}
-              onLongPressProfile={() => setSwitcherOpen(true)}
-              avatar={avatar}
-              unreadCount={unreadCount}
-              hidden={tabBarHidden}
-              scrollPosition={scrollPosition}
-            />
-          )}
+      {!loading && user && (
+        <TabBarHiddenContext.Provider value={setTabBarHidden}>
+          <TabFocusContext.Provider value={isSubRoute ? -1 : activeTab}>
+            <StatusBar style={isReelsActive ? 'light' : 'auto'} backgroundColor={isReelsActive ? '#000000' : 'transparent'} />
+            <View style={[styles.root, { backgroundColor: isReelsActive ? '#000000' : c.background }]}>
+              <PagerView
+                key={user.uid}
+                ref={pagerRef}
+                style={[styles.pager, isSubRoute && styles.hidden]}
+                initialPage={0}
+                offscreenPageLimit={2}
+                overdrag={true}
+                scrollEnabled={!tabBarHidden}
+                onPageScroll={(e) => {
+                  const { position, offset } = e.nativeEvent;
+                  scrollPosition.setValue(position + offset);
+                }}
+                onPageSelected={(e) => {
+                  setActiveTab(e.nativeEvent.position);
+                  scrollPosition.setValue(e.nativeEvent.position);
+                }}
+              >
+                <View key="tab-0" style={styles.page}><HomeScreen /></View>
+                <View key="tab-1" style={styles.page}><ReelsScreen /></View>
+                <View key="tab-2" style={styles.page}><MessagesScreen /></View>
+                <View key="tab-3" style={styles.page}><ExploreScreen /></View>
+                <View key="tab-4" style={styles.page}><ProfileScreen /></View>
+              </PagerView>
 
-          {isSubRoute && (
-            <View style={[StyleSheet.absoluteFill, { backgroundColor: c.background, zIndex: 100 }]}>
-              <Slot />
+              {!isSubRoute && (
+                <CustomTabBar
+                  activeIndex={activeTab}
+                  onSelectTab={handleSelectTab}
+                  onLongPressProfile={() => setSwitcherOpen(true)}
+                  avatar={avatar}
+                  unreadCount={unreadCount}
+                  hidden={tabBarHidden}
+                  scrollPosition={scrollPosition}
+                />
+              )}
+
+              {isSubRoute && (
+                <View style={[StyleSheet.absoluteFill, { backgroundColor: c.background, zIndex: 100 }]}>
+                  <Slot />
+                </View>
+              )}
+
+              <AccountSwitcherModal visible={switcherOpen} currentUid={user.uid} onClose={() => setSwitcherOpen(false)} />
+              <PushPermissionModal visible={pushPromptOpen} uid={user.uid} onClose={() => setPushPromptOpen(false)} />
+              {incomingCall && <DmCallOverlayModal visible={!!incomingCall} initialCall={incomingCall} myUid={user.uid} onClose={() => setIncomingCall(null)} />}
             </View>
-          )}
+          </TabFocusContext.Provider>
+        </TabBarHiddenContext.Provider>
+      )}
 
-          <AccountSwitcherModal visible={switcherOpen} currentUid={user.uid} onClose={() => setSwitcherOpen(false)} />
-          <PushPermissionModal visible={pushPromptOpen} uid={user.uid} onClose={() => setPushPromptOpen(false)} />
-          {incomingCall && <DmCallOverlayModal visible={!!incomingCall} initialCall={incomingCall} myUid={user.uid} onClose={() => setIncomingCall(null)} />}
-        </View>
-      </TabFocusContext.Provider>
-    </TabBarHiddenContext.Provider>
+      {!splashDone && (
+        <FlevoraAnimatedSplash
+          isReady={!loading}
+          onFinish={() => setSplashDone(true)}
+        />
+      )}
+    </View>
   );
 }
 
