@@ -39,7 +39,7 @@
       ],
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/1000197996-rounded-433-433-433-433px.png",
-        "backgroundColor": "#090612"
+        "backgroundColor": "#D9FF36"
       },
       "edgeToEdgeEnabled": true
     },
@@ -74,7 +74,7 @@
           "image": "./assets/images/1000197996-rounded-433-433-433-433px.png",
           "imageWidth": 200,
           "resizeMode": "contain",
-          "backgroundColor": "#090612"
+          "backgroundColor": "#D9FF36"
         }
       ]
     ],
