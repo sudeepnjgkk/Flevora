@@ -103,7 +103,7 @@ const ReelItem = React.memo(function ReelItem({
   item, reelHeight, active, isNext, focused, appActive, autoplayAllowed, preferLite, lowerQualityPreviews,
   muted, onToggleMute, tapToPlayLabel, videoFailedLabel, retryLabel, me, owner, getUsersMap, autoScroll, onToggleAutoScroll, onNextReel,
   onComment, onShare, onLikes, onRepostToast, onSaveSheet, onOpenMoreModal, onInterested,
-  onHideCreator, onArchiveReel, onDeleteReel,
+  onHideCreator, onArchiveReel, onDeleteReel, isStandalone,
 }: any) {
   const router = useRouter();
   const uid = auth.currentUser?.uid || '';
@@ -298,22 +298,16 @@ const ReelItem = React.memo(function ReelItem({
     const pb = playbackRef.current;
     if (shouldMountPlayer && player && pb.focused && pb.appActive && pb.active && !pb.paused && (pb.autoplayAllowed || pb.manualStarted)) {
       try {
-        player.muted = pb.origMuted ? true : pb.muted;
         if (!player.playing) player.play();
       } catch {}
     }
   }, [shouldMountPlayer, player]);
 
   const scheduleKeepPlaying = useCallback(() => {
-    keepVideoPlayingIfNeeded();
-    requestAnimationFrame(() => keepVideoPlayingIfNeeded());
     const t1 = setTimeout(() => {
       if (Date.now() <= likeResumeGuardRef.current) keepVideoPlayingIfNeeded();
-    }, 60);
-    const t2 = setTimeout(() => {
-      if (Date.now() <= likeResumeGuardRef.current) keepVideoPlayingIfNeeded();
-    }, 220);
-    likeTimersRef.current.push(t1, t2);
+    }, 120);
+    likeTimersRef.current.push(t1);
   }, [keepVideoPlayingIfNeeded]);
 
   useEffect(() => {
@@ -601,7 +595,7 @@ const ReelItem = React.memo(function ReelItem({
         <View style={s.ccBox}><Text style={{ color: '#fff', fontSize: 13 }}>{item.captionsList?.[0]?.text || item.caption}</Text></View>
       )}
 
-      <TouchableOpacity onPress={() => setScreenLocked((l) => !l)} style={[s.lockBtn, screenLocked && { backgroundColor: BRAND }]}>
+      <TouchableOpacity onPress={() => setScreenLocked((l) => !l)} style={[s.lockBtn, { top: isStandalone ? 52 : 10 }, screenLocked && { backgroundColor: BRAND }]}>
         <Ionicons name={screenLocked ? 'lock-closed' : 'lock-open-outline'} size={17} color={screenLocked ? '#111' : '#fff'} />
         {screenLocked && <Text style={{ color: '#111', fontWeight: '800', fontSize: 11 }}>Unlock</Text>}
       </TouchableOpacity>
@@ -690,7 +684,7 @@ const ReelItem = React.memo(function ReelItem({
         onOpenAskAI={() => onOpenMoreModal('ai', item)}
         onOpenAudio={() => onOpenMoreModal('audio', item)}
         onOpenRemix={() => onOpenMoreModal('remix', item)}
-        onCopyLink={() => Share.share({ message: `flevora://reels?startId=${item.id}` })}
+        onCopyLink={() => Share.share({ message: `flevora://reel/${item.id}` })}
         onOpenWhy={() => onOpenMoreModal('why', item)}
         onInterested={() => onInterested(item)}
         onNotInterested={() => onOpenMoreModal('notInterested', item)}
@@ -705,6 +699,7 @@ const ReelItem = React.memo(function ReelItem({
   );
 }, (prev, next) => {
   return (
+    prev.isStandalone === next.isStandalone &&
     prev.reelHeight === next.reelHeight &&
     prev.active === next.active &&
     prev.isNext === next.isNext &&
@@ -729,8 +724,11 @@ const ReelItem = React.memo(function ReelItem({
   );
 });
 
-export default function ReelsScreen() {
-  const { startId } = useLocalSearchParams<{ startId?: string }>();
+export default function ReelsScreen({ standaloneId }: { standaloneId?: string } = {}) {
+  const router = useRouter();
+  const params = useLocalSearchParams<{ startId?: string }>();
+  const startId = standaloneId || params.startId;
+  const isStandalone = Boolean(standaloneId);
   const insets = useSafeAreaInsets();
   const { lang } = useLang();
   const VL = videoT(lang);
@@ -738,7 +736,7 @@ export default function ReelsScreen() {
   const listRef = useRef<FlatList>(null);
   const tabFocused = useTabFocused(1);
   const [focused, setFocused] = useState(true);
-  const effectiveFocused = tabFocused !== null ? tabFocused : focused;
+  const effectiveFocused = isStandalone ? focused : (tabFocused !== null ? tabFocused : focused);
   const [appActive, setAppActive] = useState(true);
   const [reelsMuted, setReelsMuted] = useState(false);
   const [autoScroll, setAutoScroll] = useState(false);
@@ -887,7 +885,7 @@ export default function ReelsScreen() {
     ]);
   }, []);
 
-  const bottomBlackH = Math.max(insets.bottom, 8) + 64;
+  const bottomBlackH = isStandalone ? Math.max(insets.bottom, 8) : Math.max(insets.bottom, 8) + 64;
 
   return (
     <View style={{ flex: 1, backgroundColor: '#000000' }}>
@@ -900,6 +898,17 @@ export default function ReelsScreen() {
           if (h > 0 && h !== containerH) setContainerH(h);
         }}
       >
+        {isStandalone && (
+          <TouchableOpacity
+            onPress={() => router.back()}
+            style={s.backBtn}
+            hitSlop={10}
+          >
+            <Ionicons name="arrow-back" size={20} color="#fff" />
+            <Text style={{ color: '#fff', fontWeight: '800', fontSize: 13 }}>Reels</Text>
+          </TouchableOpacity>
+        )}
+
         <View style={s.topTabs}>
           {(['forYou', 'following'] as const).map((t) => (
             <TouchableOpacity key={t} onPress={() => setFeedTab(t)} style={{ paddingHorizontal: 10, paddingVertical: 4 }}>
@@ -959,6 +968,7 @@ export default function ReelsScreen() {
               onHideCreator={handleHideCreator}
               onArchiveReel={handleArchiveReel}
               onDeleteReel={handleDeleteReel}
+              isStandalone={isStandalone}
             />
           )}
           ListEmptyComponent={<View style={[s.empty, { height: containerH }]}><Ionicons name="videocam-outline" size={48} color="#666" /><Text style={{ color: '#888', marginTop: 10 }}>No reels yet</Text></View>}
@@ -991,6 +1001,7 @@ export default function ReelsScreen() {
 }
 
 const s = StyleSheet.create({
+  backBtn: { position: 'absolute', top: 10, left: 12, flexDirection: 'row', alignItems: 'center', gap: 4, backgroundColor: 'rgba(0,0,0,0.52)', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 18, zIndex: 50 },
   topTabs: { position: 'absolute', top: 10, alignSelf: 'center', flexDirection: 'row', gap: 14, zIndex: 40 },
   reel: { backgroundColor: '#000', justifyContent: 'flex-end', overflow: 'hidden' },
   edgeZone: { position: 'absolute', top: 56, bottom: 170, width: 72, zIndex: 12 },
