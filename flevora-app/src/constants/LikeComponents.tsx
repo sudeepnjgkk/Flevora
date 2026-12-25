@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   Animated, TouchableOpacity, Pressable, StyleSheet, AccessibilityInfo,
-  GestureResponderEvent, Easing,
+  GestureResponderEvent, Easing, View,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import Svg, { Defs, LinearGradient, Stop, Path } from 'react-native-svg';
@@ -90,20 +90,23 @@ export function AnimatedLikeButton({
   };
 
   return (
-    <TouchableOpacity
-      onPress={triggerPress}
-      hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-      accessibilityRole="button"
-      accessibilityLabel={liked ? 'Unlike' : 'Like'}
-    >
-      <Animated.View style={{ transform: [{ scale }] }}>
-        <Ionicons
-          name={liked ? 'heart' : 'heart-outline'}
-          size={size}
-          color={liked ? '#FF2D55' : (inactiveColor || c.text)}
-        />
-      </Animated.View>
-    </TouchableOpacity>
+    <View onStartShouldSetResponder={() => true} onResponderTerminationRequest={() => false}>
+      <TouchableOpacity
+        onPressIn={(e) => e?.stopPropagation?.()}
+        onPress={triggerPress}
+        hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+        accessibilityRole="button"
+        accessibilityLabel={liked ? 'Unlike' : 'Like'}
+      >
+        <Animated.View style={{ transform: [{ scale }] }}>
+          <Ionicons
+            name={liked ? 'heart' : 'heart-outline'}
+            size={size}
+            color={liked ? '#FF2D55' : (inactiveColor || c.text)}
+          />
+        </Animated.View>
+      </TouchableOpacity>
+    </View>
   );
 }
 
