@@ -54,6 +54,7 @@ const GOOGLE_REDIRECT_URI = AuthSession.makeRedirectUri({
 });
 
 const SWIPE_TABS = ['/', '/reels', '/messages', '/explore', '/profile'] as const;
+let hasShownAnimatedSplash = false;
 
 function AppContent() {
   const router = useRouter();
@@ -63,7 +64,7 @@ function AppContent() {
   const [avatar, setAvatar] = useState('');
   const [unreadCount, setUnreadCount] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [splashDone, setSplashDone] = useState(false);
+  const [splashDone, setSplashDone] = useState(hasShownAnimatedSplash);
   const [pushPromptOpen, setPushPromptOpen] = useState(false);
   const [incomingCall, setIncomingCall] = useState<any>(null);
   const [switcherOpen, setSwitcherOpen] = useState(false);
@@ -325,7 +326,10 @@ function AppContent() {
       {!splashDone && (
         <FlevoraAnimatedSplash
           isReady={!loading}
-          onFinish={() => setSplashDone(true)}
+          onFinish={() => {
+            hasShownAnimatedSplash = true;
+            setSplashDone(true);
+          }}
         />
       )}
     </View>
