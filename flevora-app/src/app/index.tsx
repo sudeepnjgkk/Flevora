@@ -392,7 +392,7 @@ export default function HomeScreen() {
                           tapToPlayLabel={VL.tapToPlay}
                           errorLabel={VL.videoFailed}
                           retryLabel={VL.retry}
-                          onOpenReel={() => router.push(`/reels?startId=${item.id}` as any)}
+                          onOpenReel={() => router.push(`/reel/${item.id}` as any)}
                           onDoubleTap={() => toggleLike(item, true)}
                         />
                       ) : (
@@ -416,7 +416,7 @@ export default function HomeScreen() {
                     tapToPlayLabel={VL.tapToPlay}
                     errorLabel={VL.videoFailed}
                     retryLabel={VL.retry}
-                    onOpenReel={() => router.push(`/reels?startId=${item.id}` as any)}
+                    onOpenReel={() => router.push(`/reel/${item.id}` as any)}
                     onDoubleTap={() => toggleLike(item, true)}
                   />
                 ) : (
