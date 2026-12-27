@@ -1,10 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, Image, Modal, StyleSheet } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, Image, Modal, StyleSheet, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { collection, query, where, orderBy, onSnapshot, doc, limit } from 'firebase/firestore';
 import { auth, db } from '../config';
 import { useTheme, BRAND, NEON } from './theme';
-import { FlevoraLogo } from './FlevoraLogo';
 import { StoryCreatorModal } from './StoryCreatorModal';
 import { StoryViewerModal } from './StoryViewerModal';
 import { NotificationModal } from './NotificationModal';
@@ -84,23 +83,22 @@ export function FeedHeader() {
   return (
     <View style={{ backgroundColor: c.background }}>
       <View style={[s.topBar, { borderBottomColor: c.border }]}>
-        <FlevoraLogo size={34} showText />
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 15 }}>
-          <TouchableOpacity onPress={() => setLiveDiscoveryOpen(true)} hitSlop={8}>
-            <Ionicons name="radio-outline" size={25} color={visibleLives.length > 0 ? '#EF4444' : c.text} />
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => setMenuOpen(true)} hitSlop={8}>
-            <Ionicons name="add-circle-outline" size={28} color={c.text} />
-          </TouchableOpacity>
-          <TouchableOpacity onPress={() => setNotifOpen(true)} hitSlop={8} accessibilityLabel="Activity notifications">
+        <TouchableOpacity onPress={() => setMenuOpen(true)} hitSlop={10} style={s.sideBtn} accessibilityLabel="Create">
+          <Ionicons name="add-outline" size={30} color={c.text} />
+        </TouchableOpacity>
+
+        <Text style={[s.brandTitle, { color: c.text }]}>Flevora</Text>
+
+        <TouchableOpacity onPress={() => setNotifOpen(true)} hitSlop={10} style={[s.sideBtn, { alignItems: 'flex-end' }]} accessibilityLabel="Activity notifications">
+          <View>
             <Ionicons name={unreadCount > 0 ? 'heart' : 'heart-outline'} size={26} color={unreadCount > 0 ? NEON.pink : c.text} />
             {unreadCount > 0 && (
               <View style={[s.badge, { borderColor: c.background }]}>
                 <Text style={s.badgeTxt}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
               </View>
             )}
-          </TouchableOpacity>
-        </View>
+          </View>
+        </TouchableOpacity>
       </View>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={[s.storyBar, { borderBottomColor: c.border }]}>
@@ -151,7 +149,7 @@ export function FeedHeader() {
         c={c}
         onSelect={(k: string) => {
           const mode = k.toUpperCase();
-          if (mode === 'LIVE') setLiveSetupOpen(true);
+          if (mode === 'LIVE') setLiveDiscoveryOpen(true);
           else if (mode === 'STORY') setCreatorOpen(true);
           else setUploadMode(mode as 'POST' | 'REEL');
         }}
@@ -171,6 +169,14 @@ export function FeedHeader() {
 
 const s = StyleSheet.create({
   topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 14, paddingTop: 48, paddingBottom: 10, borderBottomWidth: 0.5 },
+  sideBtn: { width: 40, justifyContent: 'center', alignItems: 'flex-start' },
+  brandTitle: {
+    fontSize: 28,
+    fontWeight: '800',
+    fontStyle: 'italic',
+    letterSpacing: -0.4,
+    fontFamily: Platform.select({ ios: 'Georgia', android: 'serif' }),
+  },
   badge: { position: 'absolute', top: -4, right: -6, minWidth: 18, height: 18, borderRadius: 9, backgroundColor: '#EF4444', borderWidth: 1.5, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 4 },
   badgeTxt: { color: '#fff', fontSize: 10, fontWeight: '800' },
   storyBar: { paddingVertical: 10, paddingHorizontal: 12, borderBottomWidth: 0.5 },
