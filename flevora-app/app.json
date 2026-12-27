@@ -44,8 +44,7 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/1000197996-rounded-433-433-433-433px.png",
         "backgroundColor": "#D9FF36"
-      },
-      "edgeToEdgeEnabled": true
+      }
     },
     "web": {
       "bundler": "metro",
@@ -83,7 +82,7 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/1000197996-rounded-433-433-433px.png",
+          "image": "./assets/images/1000197996-rounded-433-433-433-433px.png",
           "imageWidth": 200,
           "resizeMode": "contain",
           "backgroundColor": "#D9FF36"
