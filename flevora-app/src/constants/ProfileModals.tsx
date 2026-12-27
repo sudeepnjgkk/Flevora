@@ -7,6 +7,7 @@ const CREATE_ITEMS = [
   { key: 'post', label: 'Post', sub: 'Share single or multiple photos & videos to your feed', icon: 'images-outline', color: NEON.purple },
   { key: 'reel', label: 'Reel', sub: 'Record or edit vertical video with filters, text & voiceover', icon: 'film-outline', color: NEON.pink },
   { key: 'story', label: 'Story', sub: '24-hour photo or video with text & stickers', icon: 'add-circle-outline', color: '#3B82F6' },
+  { key: 'live', label: 'Live', sub: 'Watch live streams or go live with your followers', icon: 'radio-outline', color: '#EF4444' },
 ];
 
 export function CreateMenuModal({ visible, onClose, onSelect, c }: any) {
