@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
   View, Text, FlatList, TouchableOpacity, Image, Alert,
   StyleSheet, Dimensions, ActivityIndicator, AppState, Share, PanResponder,
@@ -46,6 +46,74 @@ const formatSec = (sec: number) => {
   const r = s % 60;
   return `${m}:${r < 10 ? '0' : ''}${r}`;
 };
+
+type ReelLikeControlHandle = {
+  forceLike: () => void;
+};
+
+const ReelLikeControl = React.memo(forwardRef<ReelLikeControlHandle, {
+  item: any;
+  uid: string;
+  me: any;
+  owner: any;
+  isOwner: boolean;
+  screenLocked: boolean;
+  onLikes: (post: any) => void;
+}>(function ReelLikeControl({ item, uid, me, owner, isOwner, screenLocked, onLikes }, ref) {
+  const [liked, setLiked] = useState(Array.isArray(item.likes) && item.likes.includes(uid));
+  const [likeCount, setLikeCount] = useState(Array.isArray(item.likes) ? item.likes.length : 0);
+  const busyRef = useRef(false);
+  const likedRef = useRef(liked);
+  likedRef.current = liked;
+  const countRef = useRef(likeCount);
+  countRef.current = likeCount;
+
+  useEffect(() => {
+    setLiked(Array.isArray(item.likes) && item.likes.includes(uid));
+    setLikeCount(Array.isArray(item.likes) ? item.likes.length : 0);
+  }, [item.id, uid]);
+
+  const runLike = useCallback(async (forceLike = false) => {
+    if (screenLocked || busyRef.current) return;
+    const prevLiked = likedRef.current;
+    const prevCount = countRef.current;
+    if (forceLike && prevLiked) return;
+    busyRef.current = true;
+    try {
+      await togglePostLike({
+        post: item,
+        myUid: uid,
+        me,
+        targetUser: owner,
+        forceLike,
+        currentLiked: prevLiked,
+        onOptimistic: (nextLiked) => {
+          setLiked(nextLiked);
+          setLikeCount(Math.max(0, prevCount + (nextLiked ? 1 : -1)));
+        },
+        onRollback: (wasLiked) => {
+          setLiked(wasLiked);
+          setLikeCount(prevCount);
+        },
+      });
+    } finally {
+      busyRef.current = false;
+    }
+  }, [item, uid, me, owner, screenLocked]);
+
+  useImperativeHandle(ref, () => ({
+    forceLike: () => { runLike(true); },
+  }), [runLike]);
+
+  return (
+    <View style={s.actBtn}>
+      <AnimatedLikeButton liked={liked} onPress={() => runLike(false)} size={30} inactiveColor="#fff" />
+      <TouchableOpacity onPress={() => onLikes(item)} hitSlop={8}>
+        <Text style={s.actTxt}>{item.hideLikeCount && !isOwner ? 'Likes' : (typeof formatLikeCount === 'function' ? formatLikeCount(likeCount) : String(likeCount))}</Text>
+      </TouchableOpacity>
+    </View>
+  );
+}));
 
 const ReelVideoSurface = React.memo(function ReelVideoSurface({
   posterUri,
@@ -107,6 +175,7 @@ const ReelItem = React.memo(function ReelItem({
 }: any) {
   const router = useRouter();
   const uid = auth.currentUser?.uid || '';
+  const likeCtrlRef = useRef<ReelLikeControlHandle | null>(null);
   const [paused, setPaused] = useState(false);
   const [manualStarted, setManualStarted] = useState(false);
   const [screenLocked, setScreenLocked] = useState(false);
@@ -118,8 +187,6 @@ const ReelItem = React.memo(function ReelItem({
   const [dragRatio, setDragRatio] = useState(0);
   const [capExpanded, setCapExpanded] = useState(false);
 
-  const [liked, setLiked] = useState(Array.isArray(item.likes) && item.likes.includes(uid));
-  const [likeCount, setLikeCount] = useState(Array.isArray(item.likes) ? item.likes.length : 0);
   const [reposted, setReposted] = useState(Array.isArray(item.reposts) && item.reposts.includes(uid));
   const [repostCount, setRepostCount] = useState(Array.isArray(item.reposts) ? item.reposts.length : 0);
   const [saved, setSaved] = useState(Array.isArray(me?.savedPosts) && me.savedPosts.includes(item.id));
@@ -143,7 +210,6 @@ const ReelItem = React.memo(function ReelItem({
   stateRef.current = { screenLocked, paused, videoErr, active, focused };
 
   const viewedRef = useRef(false);
-  const likeBusyRef = useRef(false);
   const isDraggingRef = useRef(isDragging);
   isDraggingRef.current = isDragging;
   const durationRef = useRef(duration);
@@ -180,9 +246,7 @@ const ReelItem = React.memo(function ReelItem({
 
   useEffect(() => {
     setCapExpanded(false);
-    setLiked(Array.isArray(item.likes) && item.likes.includes(uid));
-    setLikeCount(Array.isArray(item.likes) ? item.likes.length : 0);
-  }, [item.id, uid]);
+  }, [item.id]);
 
   const edgePanResponder = useMemo(
     () =>
@@ -360,31 +424,6 @@ const ReelItem = React.memo(function ReelItem({
   const ownerAv = owner?.photoUrl || owner?.avatar || item.avatar || '';
   const audioMeta = typeof getAudioMeta === 'function' ? getAudioMeta(item, owner) : { title: 'Original Audio', artist: owner?.username || 'creator' };
   const filterPreset = Array.isArray(REEL_FILTERS) ? REEL_FILTERS.find((f) => f.name === item.filter) : undefined;
-
-  const triggerLike = async (forceLike = false) => {
-    if (screenLocked || likeBusyRef.current) return;
-    const prevCount = likeCount;
-    likeBusyRef.current = true;
-    try {
-      await togglePostLike({
-        post: item,
-        myUid: uid,
-        me,
-        targetUser: owner,
-        forceLike,
-        onOptimistic: (nextLiked) => {
-          setLiked(nextLiked);
-          setLikeCount(Math.max(0, prevCount + (nextLiked ? 1 : -1)));
-        },
-        onRollback: (wasLiked) => {
-          setLiked(wasLiked);
-          setLikeCount(prevCount);
-        },
-      });
-    } finally {
-      likeBusyRef.current = false;
-    }
-  };
   const toggleRepost = async () => {
     if (!uid || screenLocked) return;
     if (item.allowRepost === false && !isOwner) return Alert.alert('Disabled', 'Reposting is turned off for this Reel.');
@@ -488,7 +527,7 @@ const ReelItem = React.memo(function ReelItem({
             setPaused(false);
             return;
           }
-          triggerLike(true);
+          likeCtrlRef.current?.forceLike();
         }}
         onSingleTap={() => {
           if (screenLocked) return;
@@ -592,12 +631,16 @@ const ReelItem = React.memo(function ReelItem({
           </View>
 
           <View style={[s.rightCol, { bottom: showTimeline ? 36 : 14 }]}>
-            <View style={s.actBtn}>
-              <AnimatedLikeButton liked={liked} onPress={() => triggerLike(false)} size={30} inactiveColor="#fff" />
-              <TouchableOpacity onPress={() => onLikes(item)} hitSlop={8}>
-                <Text style={s.actTxt}>{item.hideLikeCount && !isOwner ? 'Likes' : (typeof formatLikeCount === 'function' ? formatLikeCount(likeCount) : String(likeCount))}</Text>
-              </TouchableOpacity>
-            </View>
+            <ReelLikeControl
+              ref={likeCtrlRef}
+              item={item}
+              uid={uid}
+              me={me}
+              owner={owner}
+              isOwner={isOwner}
+              screenLocked={screenLocked}
+              onLikes={onLikes}
+            />
             <TouchableOpacity onPress={() => onComment(item)} style={s.actBtn} hitSlop={8}><Ionicons name="chatbubble-outline" size={28} color="#fff" /><Text style={s.actTxt}>{item.commentsCount || 0}</Text></TouchableOpacity>
             <TouchableOpacity onPress={toggleRepost} style={s.actBtn} hitSlop={8}><Ionicons name="repeat" size={29} color={reposted ? BRAND : '#fff'} /><Text style={s.actTxt}>{repostCount}</Text></TouchableOpacity>
             <View style={s.actBtn}><SaveButton saved={saved} size={27} color="#fff" onPress={toggleSave} onLongPress={() => onSaveSheet(item)} /></View>
