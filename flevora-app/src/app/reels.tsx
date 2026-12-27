@@ -144,9 +144,6 @@ const ReelItem = React.memo(function ReelItem({
 
   const viewedRef = useRef(false);
   const likeBusyRef = useRef(false);
-  const likeResumeGuardRef = useRef(0);
-  const likeTimersRef = useRef<any[]>([]);
-  const mountedRef = useRef(true);
   const isDraggingRef = useRef(isDragging);
   isDraggingRef.current = isDragging;
   const durationRef = useRef(duration);
@@ -178,18 +175,14 @@ const ReelItem = React.memo(function ReelItem({
   });
 
   useEffect(() => {
-    mountedRef.current = true;
     setAudioModeAsync({ playsInSilentMode: true }).catch(() => {});
-    return () => {
-      mountedRef.current = false;
-      likeTimersRef.current.forEach((t) => clearTimeout(t));
-      likeTimersRef.current = [];
-    };
   }, []);
 
   useEffect(() => {
     setCapExpanded(false);
-  }, [item.id]);
+    setLiked(Array.isArray(item.likes) && item.likes.includes(uid));
+    setLikeCount(Array.isArray(item.likes) ? item.likes.length : 0);
+  }, [item.id, uid]);
 
   const edgePanResponder = useMemo(
     () =>
@@ -281,34 +274,13 @@ const ReelItem = React.memo(function ReelItem({
   }, [active]);
 
   useEffect(() => {
-    if (!likeBusyRef.current) {
-      setLiked(Array.isArray(item.likes) && item.likes.includes(uid));
-      setLikeCount(Array.isArray(item.likes) ? item.likes.length : 0);
-    }
     setReposted(Array.isArray(item.reposts) && item.reposts.includes(uid));
     setRepostCount(Array.isArray(item.reposts) ? item.reposts.length : 0);
-  }, [item.likes, item.reposts, uid]);
+  }, [item.reposts, uid]);
 
   useEffect(() => {
     setSaved(Array.isArray(me?.savedPosts) && me.savedPosts.includes(item.id));
   }, [me?.savedPosts, item.id]);
-
-  const keepVideoPlayingIfNeeded = useCallback(() => {
-    if (!mountedRef.current) return;
-    const pb = playbackRef.current;
-    if (shouldMountPlayer && player && pb.focused && pb.appActive && pb.active && !pb.paused && (pb.autoplayAllowed || pb.manualStarted)) {
-      try {
-        if (!player.playing) player.play();
-      } catch {}
-    }
-  }, [shouldMountPlayer, player]);
-
-  const scheduleKeepPlaying = useCallback(() => {
-    const t1 = setTimeout(() => {
-      if (Date.now() <= likeResumeGuardRef.current) keepVideoPlayingIfNeeded();
-    }, 120);
-    likeTimersRef.current.push(t1);
-  }, [keepVideoPlayingIfNeeded]);
 
   useEffect(() => {
     if (!shouldMountPlayer || typeof player?.addListener !== 'function') return;
@@ -341,13 +313,8 @@ const ReelItem = React.memo(function ReelItem({
         recordDeduplicatedReelView(item.id, uid, item.uid);
       }
     });
-    const s3 = player.addListener('playingChange', ({ isPlaying }) => {
-      if (!isPlaying && Date.now() < likeResumeGuardRef.current) {
-        keepVideoPlayingIfNeeded();
-      }
-    });
-    return () => { s1?.remove?.(); s2?.remove?.(); s3?.remove?.(); };
-  }, [player, shouldMountPlayer, active, focused, appActive, item.id, item.uid, item.duration, uid, baseSpeed, rawMediaUri, keepVideoPlayingIfNeeded]);
+    return () => { s1?.remove?.(); s2?.remove?.(); };
+  }, [player, shouldMountPlayer, active, focused, appActive, item.id, item.uid, item.duration, uid, baseSpeed, rawMediaUri]);
 
   useEffect(() => {
     if (!active || !focused || !appActive || paused) {
@@ -398,8 +365,6 @@ const ReelItem = React.memo(function ReelItem({
     if (screenLocked || likeBusyRef.current) return;
     const prevCount = likeCount;
     likeBusyRef.current = true;
-    likeResumeGuardRef.current = Date.now() + 800;
-    scheduleKeepPlaying();
     try {
       await togglePostLike({
         post: item,
@@ -410,18 +375,14 @@ const ReelItem = React.memo(function ReelItem({
         onOptimistic: (nextLiked) => {
           setLiked(nextLiked);
           setLikeCount(Math.max(0, prevCount + (nextLiked ? 1 : -1)));
-          scheduleKeepPlaying();
         },
         onRollback: (wasLiked) => {
           setLiked(wasLiked);
           setLikeCount(prevCount);
-          scheduleKeepPlaying();
         },
       });
     } finally {
       likeBusyRef.current = false;
-      likeResumeGuardRef.current = Date.now() + 450;
-      scheduleKeepPlaying();
     }
   };
   const toggleRepost = async () => {
@@ -519,7 +480,7 @@ const ReelItem = React.memo(function ReelItem({
       {shouldPlaySong && (
         <ReelBgAudio songUrl={songUrl} songStart={songStart} loop={!autoScroll} />
       )}
-            <DoubleTapHeartOverlay
+      <DoubleTapHeartOverlay
         onDoubleTap={() => {
           if (screenLocked) return;
           if (!autoplayAllowed && !manualStarted) {
@@ -531,7 +492,6 @@ const ReelItem = React.memo(function ReelItem({
         }}
         onSingleTap={() => {
           if (screenLocked) return;
-          if (Date.now() < likeResumeGuardRef.current) return;
           if (!autoplayAllowed && !manualStarted) {
             setManualStarted(true);
             setPaused(false);
@@ -714,7 +674,6 @@ const ReelItem = React.memo(function ReelItem({
     prev.item.caption === next.item.caption &&
     prev.item.commentsCount === next.item.commentsCount &&
     prev.item.isArchived === next.item.isArchived &&
-    prev.item.likes?.length === next.item.likes?.length &&
     prev.item.reposts?.length === next.item.reposts?.length &&
     prev.owner?.username === next.owner?.username &&
     prev.owner?.avatar === next.owner?.avatar &&
