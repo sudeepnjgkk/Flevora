@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { View, Text, TouchableOpacity, ScrollView, Image, Modal, StyleSheet, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import { useRouter } from 'expo-router';
 import { collection, query, where, orderBy, onSnapshot, doc, limit } from 'firebase/firestore';
 import { auth, db } from '../config';
 import { useTheme, BRAND, NEON } from './theme';
@@ -18,6 +19,7 @@ import UploadScreen from '../app/upload';
 export { CommentModal } from './CommentModal';
 
 export function FeedHeader() {
+  const router = useRouter();
   const { c } = useTheme();
   const uid = auth.currentUser?.uid || '';
   const [me, setMe] = useState<any>(null);
@@ -89,16 +91,21 @@ export function FeedHeader() {
 
         <Text style={[s.brandTitle, { color: c.text }]}>Flevora</Text>
 
-        <TouchableOpacity onPress={() => setNotifOpen(true)} hitSlop={10} style={[s.sideBtn, { alignItems: 'flex-end' }]} accessibilityLabel="Activity notifications">
-          <View>
-            <Ionicons name={unreadCount > 0 ? 'heart' : 'heart-outline'} size={26} color={unreadCount > 0 ? NEON.pink : c.text} />
-            {unreadCount > 0 && (
-              <View style={[s.badge, { borderColor: c.background }]}>
-                <Text style={s.badgeTxt}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
-              </View>
-            )}
-          </View>
-        </TouchableOpacity>
+        <View style={s.rightGroup}>
+          <TouchableOpacity onPress={() => router.push('/downloads' as any)} hitSlop={10} accessibilityLabel="Flevora Downloads">
+            <Ionicons name="download-outline" size={24} color={c.text} />
+          </TouchableOpacity>
+          <TouchableOpacity onPress={() => setNotifOpen(true)} hitSlop={10} accessibilityLabel="Activity notifications">
+            <View>
+              <Ionicons name={unreadCount > 0 ? 'heart' : 'heart-outline'} size={26} color={unreadCount > 0 ? NEON.pink : c.text} />
+              {unreadCount > 0 && (
+                <View style={[s.badge, { borderColor: c.background }]}>
+                  <Text style={s.badgeTxt}>{unreadCount > 99 ? '99+' : unreadCount}</Text>
+                </View>
+              )}
+            </View>
+          </TouchableOpacity>
+        </View>
       </View>
 
       <ScrollView horizontal showsHorizontalScrollIndicator={false} style={[s.storyBar, { borderBottomColor: c.border }]}>
@@ -169,7 +176,8 @@ export function FeedHeader() {
 
 const s = StyleSheet.create({
   topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 14, paddingTop: 48, paddingBottom: 10, borderBottomWidth: 0.5 },
-  sideBtn: { width: 40, justifyContent: 'center', alignItems: 'flex-start' },
+  sideBtn: { width: 56, justifyContent: 'center', alignItems: 'flex-start' },
+  rightGroup: { width: 56, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 12 },
   brandTitle: {
     fontSize: 28,
     fontWeight: '800',
