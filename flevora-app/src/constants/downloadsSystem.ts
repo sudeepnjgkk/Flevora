@@ -6,6 +6,8 @@ import * as Network from 'expo-network';
 export const MAX_BATCH_SELECT = 150;
 export const ALBUM_NAME = 'Flevora Downloads';
 
+const WATERMARK_PUBLIC_ID = '1798459011325';
+
 const SETTINGS_KEY = 'flevora_downloads_settings_v1';
 const RECORDS_KEY = 'flevora_downloads_records_v1';
 
@@ -74,15 +76,16 @@ export function formatBytes(bytes: number): string {
 
 export function getDownloadUrl(rawUrl: string, quality: DownloadQuality): string {
   if (!rawUrl || typeof rawUrl !== 'string') return '';
-  if (quality === 'hd') return rawUrl;
   if (rawUrl.includes('res.cloudinary.com') && rawUrl.includes('/video/upload/')) {
-    const transform =
-      quality === 'saver'
-        ? 'w_480,c_limit,q_auto:low,f_mp4/'
-        : 'w_720,c_limit,q_auto:good,f_mp4/';
-    if (rawUrl.includes('/video/upload/w_480') || rawUrl.includes('/video/upload/w_720')) {
+    if (rawUrl.includes(`l_${WATERMARK_PUBLIC_ID}`)) {
       return rawUrl;
     }
+    const transform =
+      quality === 'saver'
+        ? `w_480,c_limit,q_auto:low,vc_h264,ac_aac/l_${WATERMARK_PUBLIC_ID},w_120,o_38/fl_layer_apply,g_south_east,x_12,y_16/f_mp4/`
+        : quality === 'standard'
+          ? `w_720,c_limit,q_auto:good,vc_h264,ac_aac/l_${WATERMARK_PUBLIC_ID},w_165,o_38/fl_layer_apply,g_south_east,x_16,y_20/f_mp4/`
+          : `vc_h264,ac_aac/l_${WATERMARK_PUBLIC_ID},w_210,o_38/fl_layer_apply,g_south_east,x_20,y_24/f_mp4/`;
     return rawUrl.replace('/video/upload/', `/video/upload/${transform}`);
   }
   return rawUrl;
@@ -142,6 +145,13 @@ export async function ensureGalleryPermission(): Promise<boolean> {
 }
 
 export async function saveTempFileToFlevoraAlbum(localUri: string): Promise<string> {
+  const info = await FileSystem.getInfoAsync(localUri);
+  if (!info.exists || (info.size || 0) < 1024) {
+    try {
+      await FileSystem.deleteAsync(localUri, { idempotent: true });
+    } catch {}
+    throw new Error('Downloaded video file is empty or incomplete.');
+  }
   const asset = await MediaLibrary.createAssetAsync(localUri);
   try {
     const existingAlbum = await MediaLibrary.getAlbumAsync(ALBUM_NAME);
