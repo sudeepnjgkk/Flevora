@@ -117,25 +117,29 @@ const ReelLikeControl = React.memo(forwardRef<ReelLikeControlHandle, {
 
 const ReelVideoSurface = React.memo(function ReelVideoSurface({
   posterUri,
+  showPoster,
   shouldMountPlayer,
   player,
   filterPreset,
 }: {
   posterUri: string;
+  showPoster: boolean;
   shouldMountPlayer: boolean;
   player: any;
   filterPreset: any;
 }) {
   return (
-    <>
-      {!!posterUri && <Image source={{ uri: posterUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />}
+    <View style={StyleSheet.absoluteFill} collapsable={false}>
+      {showPoster && !!posterUri && (
+        <Image source={{ uri: posterUri }} style={StyleSheet.absoluteFill} resizeMode="cover" />
+      )}
       {shouldMountPlayer && (
         <VideoView player={player} style={StyleSheet.absoluteFill} surfaceType="textureView" nativeControls={false} contentFit="cover" />
       )}
       {!!filterPreset && filterPreset.opacity > 0 && (
         <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: filterPreset.tint, opacity: filterPreset.opacity }]} />
       )}
-    </>
+    </View>
   );
 });
 
@@ -181,6 +185,7 @@ const ReelItem = React.memo(function ReelItem({
   const [screenLocked, setScreenLocked] = useState(false);
   const [buffering, setBuffering] = useState(false);
   const [videoErr, setVideoErr] = useState(false);
+  const [videoReady, setVideoReady] = useState(false);
   const [progressRatio, setProgressRatio] = useState(0);
   const [duration, setDuration] = useState<number>(Number(item.duration) || 0);
   const [isDragging, setIsDragging] = useState(false);
@@ -246,7 +251,12 @@ const ReelItem = React.memo(function ReelItem({
 
   useEffect(() => {
     setCapExpanded(false);
+    setVideoReady(false);
   }, [item.id]);
+
+  useEffect(() => {
+    if (!shouldMountPlayer) setVideoReady(false);
+  }, [shouldMountPlayer]);
 
   const edgePanResponder = useMemo(
     () =>
@@ -352,6 +362,7 @@ const ReelItem = React.memo(function ReelItem({
       setBuffering(status === 'loading');
       setVideoErr(status === 'error');
       if (status === 'readyToPlay') {
+        setVideoReady(true);
         if (player.duration && player.duration > 0) setDuration(player.duration);
         const pb = playbackRef.current;
         if (pb.focused && pb.appActive && pb.active && !pb.paused && (pb.autoplayAllowed || pb.manualStarted)) {
@@ -362,6 +373,7 @@ const ReelItem = React.memo(function ReelItem({
         }
         trackVideoPreloadState(rawMediaUri, pb.active ? 'playing' : 'ready');
       } else if (status === 'error') {
+        setVideoReady(false);
         trackVideoPreloadState(rawMediaUri, 'failed');
         setHold2x(false);
         setLocked2x(false);
@@ -511,6 +523,7 @@ const ReelItem = React.memo(function ReelItem({
     <View style={[s.reel, { height: reelHeight }]}>
       <ReelVideoSurface
         posterUri={posterUri}
+        showPoster={!videoReady || !shouldMountPlayer || videoErr}
         shouldMountPlayer={shouldMountPlayer}
         player={player}
         filterPreset={filterPreset}
@@ -562,7 +575,7 @@ const ReelItem = React.memo(function ReelItem({
         <View style={[s.centerIcon, { alignItems: 'center', backgroundColor: 'rgba(0,0,0,0.75)', padding: 16, borderRadius: 14 }]}>
           <Ionicons name="alert-circle-outline" size={34} color="#EF4444" />
           <Text style={{ color: '#fff', fontWeight: '700', marginTop: 6 }}>{videoFailedLabel}</Text>
-          <TouchableOpacity onPress={() => { setVideoErr(false); setBuffering(true); setManualStarted(true); try { player.replace(mediaUri); } catch {} }} style={{ marginTop: 8, backgroundColor: BRAND, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 8 }}>
+          <TouchableOpacity onPress={() => { setVideoErr(false); setVideoReady(false); setBuffering(true); setManualStarted(true); try { player.replace(mediaUri); } catch {} }} style={{ marginTop: 8, backgroundColor: BRAND, paddingHorizontal: 14, paddingVertical: 6, borderRadius: 8 }}>
             <Text style={{ color: '#111', fontWeight: '800' }}>{retryLabel}</Text>
           </TouchableOpacity>
         </View>
